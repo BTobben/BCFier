@@ -22,7 +22,8 @@ internal static class Program
         Console.InputEncoding = Encoding.UTF8;
         Console.OutputEncoding = new UTF8Encoding(false);
         var mode = Environment.GetEnvironmentVariable("BCFIER_FAKE_MODE");
-        if (!new[] { "ok", "old", "error", "partial" }.Contains(mode)) return;
+        var federation = mode != null && mode.StartsWith("federation", StringComparison.Ordinal) ? new FakeFederation(mode) : null;
+        if (federation == null && !new[] { "ok", "old", "error", "partial" }.Contains(mode)) return;
         string[] paths = null;
         string line;
         while ((line = Console.ReadLine()) != null)
@@ -37,6 +38,7 @@ internal static class Program
                         serverInfo = new { name = "fake", version = "1" } };
                     break;
                 case "tools/list":
+                    if (federation != null) { result = federation.Tools(); break; }
                     var properties = new Dictionary<string, object> { { "add", new { type = "boolean" } } };
                     if (mode != "old") properties.Add("paths", new { type = "array" });
                     result = new { tools = new[] {
@@ -47,6 +49,7 @@ internal static class Program
                 case "tools/call":
                     var parameters = Obj(request["params"]);
                     var arguments = Obj(parameters["arguments"]);
+                    if (federation != null) { result = ToolResult(federation.Call((string)parameters["name"], arguments)); break; }
                     if (Equals(parameters["name"], "open_file"))
                     {
                         if (mode == "error") { result = ToolResult("synthetic load failure", true); break; }

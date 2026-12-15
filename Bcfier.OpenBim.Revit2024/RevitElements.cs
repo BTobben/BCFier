@@ -5,13 +5,6 @@ using Autodesk.Revit.DB;
 
 namespace Bcfier.OpenBim.Revit2024
 {
-    public sealed class ControlElement
-    {
-        public string Guid { get; set; }
-        public string UniqueId { get; set; }
-        public double[] HostCenterMetres { get; set; }
-    }
-
     internal static class RevitElements
     {
         internal static IEnumerable<string> Identities(Element element, bool native)

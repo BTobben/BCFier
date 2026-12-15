@@ -41,7 +41,7 @@ Packages are stored under %LOCALAPPDATA%\BCFier\OpenBimSuite\Packages. Inspect c
 
 ## Automated checks
 
-From the repository root run .\tests\Run-OpenBimProtocolSmoke.ps1 on Windows with .NET SDK and .NET Framework 4.8 Developer Pack. This builds a synthetic MCP server and tests batch requests, Unicode paths, old capability rejection, tool errors, partial model loads, GUID encoding, rigid mapping/rejection, BCF selection/visibility/DTD handling and IFC/IFCZIP identity scanning. It does not exercise Autodesk APIs or the real Suite process. Actual Revit build and integration tests remain required.
+From the repository root run .\tests\Run-OpenBimProtocolSmoke.ps1 on Windows with .NET SDK and .NET Framework 4.8 Developer Pack. This builds a synthetic MCP server and tests batch requests, Unicode paths, old capability rejection, tool errors, partial model loads, GUID encoding, rigid mapping/rejection, BCF selection/visibility/DTD handling, IFC/IFCZIP identity scanning, full synthetic federation alignment, revision replacement, and an intentionally ignored placement that must fail a fresh residual check. The GitHub Actions Windows workflow runs the same smoke suite. It does not exercise Autodesk APIs or the real Suite process. Actual Revit build and integration tests remain required.
 
 ## First live test checklist
 

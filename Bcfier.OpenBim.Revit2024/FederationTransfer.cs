@@ -67,6 +67,7 @@ namespace Bcfier.OpenBim.Revit2024
                 throw new InvalidOperationException("Not enough source-confirmed control GUIDs. See alignment-report.txt; the viewer was not changed.");
             using (var client = new SuiteMcpClient(executable))
             {
+                client.RequireTools("open_file", "list_models", "find_elements", "place_model");
                 if (update)
                 {
                     var previous = Previous(package);

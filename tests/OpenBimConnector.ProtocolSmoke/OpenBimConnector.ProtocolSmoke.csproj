@@ -10,6 +10,8 @@
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\RigidPlacement.cs" Link="RigidPlacement.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\BcfArchive.cs" Link="BcfArchive.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\IfcSourceControls.cs" Link="IfcSourceControls.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\CoordinationData.cs" Link="CoordinationData.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\FederationTransfer.cs" Link="FederationTransfer.cs" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Xml.Linq" />

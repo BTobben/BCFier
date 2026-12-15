@@ -47,10 +47,19 @@ namespace Bcfier.OpenBim.Revit2024
                 process.ErrorDataReceived += (sender, args) => { }; // drain stderr without storing credentials
                 process.BeginErrorReadLine();
                 Request("initialize", new { protocolVersion = "2025-06-18", capabilities = new { },
-                    clientInfo = new { name = "bcfier-openbim-revit2024", version = "0.1.0" } }, 30);
+                    clientInfo = new { name = "bcfier-openbim-revit2024", version = "0.2.0" } }, 30);
                 Write(new { jsonrpc = "2.0", method = "notifications/initialized" });
             }
             catch { Dispose(); throw; }
+        }
+
+        internal void RequireTools(params string[] names)
+        {
+            var listed = Request("tools/list", new { }, 30);
+            var available = new HashSet<string>(AsArray(listed["tools"]).Select(AsObject)
+                .Select(t => Convert.ToString(t["name"])), StringComparer.Ordinal);
+            var missing = names.Where(n => !available.Contains(n)).ToArray();
+            if (missing.Length != 0) throw new InvalidOperationException("Installed Suite lacks required tools: " + string.Join(", ", missing));
         }
 
         internal void OpenFederation(string[] paths)

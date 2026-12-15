@@ -52,6 +52,10 @@ To create a new Module, for instance, an Achicad plugin, follow these steps:
 The settings file is stored in `%localappdata%\BCFier\settings.config` so that it can be accessible by all modules, the Settingd Window UI will has different tabs for each module and ideally those will show up only if that specific module is installed.
 The class that handles the settings file is under `Bcfier.Data.Utils.UserSettings`, and stores the file as a `ExeConfigurationFileMap` for easy management. The same class provides methods to automatically save/retrieve settings based on the UserControl name.
 
+## Open BIM Suite connector (Revit 2024 preview)
+
+An independent first-stage connector for local IFC federation is under [`Bcfier.OpenBim.Revit2024`](Bcfier.OpenBim.Revit2024/README.md). It inventories links, exports the host and sends a batch preview through the Suite MCP adapter. Placement and BCF round-tripping are not yet verified; see the module's limitations and build instructions.
+
 ## Autodesk Revit Addin
 The module for Autodesk Revit is in `Bcfier.Revit`,.
 

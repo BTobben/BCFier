@@ -51,4 +51,22 @@ jobs:
           }
           dotnet build Bcfier.OpenBim.Revit2024/Bcfier.OpenBim.Revit2024.csproj -c Release "-p:RevitInstallDir=$refs"
           if ($LASTEXITCODE -ne 0) { throw 'Revit add-in compile failed.' }
-          # No Autodesk binaries or build output are uploaded or distributed.
+          # Stage only our own add-in DLL and installer. Never package Autodesk binaries.
+      - name: Prepare unsigned preview artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $module = 'Bcfier.OpenBim.Revit2024'
+          $out = Join-Path $env:RUNNER_TEMP 'bcfier-preview'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $dll = Join-Path $out 'Bcfier.OpenBim.Revit2024.dll'
+          Copy-Item "$module/bin/Release/net48/Bcfier.OpenBim.Revit2024.dll" $dll
+          (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash | Set-Content -LiteralPath "$dll.sha256" -Encoding ASCII
+          Copy-Item "$module/install-preview.ps1" $out
+          Copy-Item "$module/README.md" $out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BCFier-OpenBim-Revit2024-preview
+          path: ${{ runner.temp }}/bcfier-preview/
+          if-no-files-found: error
+          retention-days: 30

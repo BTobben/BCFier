@@ -25,7 +25,16 @@ If bounding-box centres differ between Revit and Suite, there are too few usable
 
 The issue picker reads selected BCF component GUIDs (or explicit visible exceptions only when default visibility is false). It searches exact retained IFC GUIDs in linked documents and IFC GUID/export IDs in the host. Missing/ambiguous objects are reported, never guessed. After approval, it creates/reuses an isometric **BCFier - Coordination Review** view with a section box padded by 500 mm, and attempts to select matching host and linked references. The dedicated view and selection are the only intended Revit changes. It does not import the BCF camera or change issue status/comments, modify geometry or save/sync. Issue status changes remain in Suite in this preview.
 
-## Build and install (Windows/Revit 2024)
+## Install the prebuilt Windows preview
+
+Open the successful GitHub Actions run for this branch and download the **BCFier-OpenBim-Revit2024-preview** artifact. Extract all files into a local folder (not inside the ZIP). With Revit closed, open PowerShell in that folder:
+
+    .\install-preview.ps1 -WhatIf
+    .\install-preview.ps1
+
+This does not require the .NET SDK or administrator privileges. The artifact contains the connector DLL, a checksum, this README and its installer; no Autodesk DLLs. The checksum checks file consistency, not publisher identity: obtain the artifact only from this project's trusted GitHub Actions run. The installer copies only this DLL and writes its distinct per-user .addin manifest. It unblocks only the copied DLL so Revit can load it. The preview DLL is unsigned. If your organisation restricts unsigned add-ins or scripts, follow its IT policy. Choose the installed Suite MCP adapter in the ribbon Settings after starting Revit.
+
+## Build from source and install (Windows/Revit 2024)
 
 Requires the .NET SDK, .NET Framework 4.8 Developer Pack and an installed licensed Revit 2024. The project references local Autodesk DLLs and does not redistribute them. Close Revit before installing:
 
@@ -41,7 +50,7 @@ Packages are stored under %LOCALAPPDATA%\BCFier\OpenBimSuite\Packages. Inspect c
 
 ## Automated checks
 
-From the repository root run .\tests\Run-OpenBimProtocolSmoke.ps1 on Windows with .NET SDK and .NET Framework 4.8 Developer Pack. This builds a synthetic MCP server and tests batch requests, Unicode paths, old capability rejection, tool errors, partial model loads, GUID encoding, rigid mapping/rejection, BCF selection/visibility/DTD handling, IFC/IFCZIP identity scanning, full synthetic federation alignment, revision replacement, and an intentionally ignored placement that must fail a fresh residual check. The GitHub Actions Windows workflow runs the same smoke suite. It does not exercise Autodesk APIs or the real Suite process. CI also attempts a compile-only check using the community NuGet packages Nice3point.Revit.Api.RevitAPI/RevitAPIUI pinned to 2024.3.60. Those references are restored temporarily on the runner; they are not shipped or installed by the add-in. Actual installed-Revit build and integration tests remain required.
+From the repository root run .\tests\Run-OpenBimProtocolSmoke.ps1 on Windows with .NET SDK and .NET Framework 4.8 Developer Pack. This builds a synthetic MCP server and tests batch requests, Unicode paths, old capability rejection, tool errors, partial model loads, GUID encoding, rigid mapping/rejection, BCF selection/visibility/DTD handling, IFC/IFCZIP identity scanning, full synthetic federation alignment, revision replacement, and an intentionally ignored placement that must fail a fresh residual check. The GitHub Actions Windows workflow runs the same smoke suite. It does not exercise Autodesk APIs or the real Suite process. CI also attempts a compile-only check using the community NuGet packages Nice3point.Revit.Api.RevitAPI/RevitAPIUI pinned to 2024.3.60. Those references are restored temporarily on the runner; they are not shipped or installed by the add-in. CI uploads only the connector's own DLL, its SHA-256 checksum, README and installer after successful compile. Actual installed-Revit build and integration tests remain required.
 
 ## First live test checklist
 

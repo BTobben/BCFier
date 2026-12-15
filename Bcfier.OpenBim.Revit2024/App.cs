@@ -18,6 +18,12 @@ namespace Bcfier.OpenBim.Revit2024
                 "Export the host and inventory the original IFC links without opening the viewer.");
             Add(panel, "SendPreview", "Send\npreview", typeof(SendCommand),
                 "Open a local IFC federation preview in Open BIM Suite. Check coordinates before clash tests.");
+            Add(panel, "UpdateModels", "Update\nmodels", typeof(UpdateCommand),
+                "Replace changed models in the last aligned preview and recheck placement.");
+            Add(panel, "OpenBcf", "Open\nissues", typeof(OpenBcfCommand),
+                "Open an exported BCF file, choose an issue and navigate to matched GUIDs.");
+            Add(panel, "PullBcf", "Pull\nissues", typeof(PullBcfCommand),
+                "Export current Suite issues to a new local BCF 2.1 file.");
             Add(panel, "ConfigureMcp", "Settings", typeof(SettingsCommand),
                 "Select the installed Open BIM Suite MCP executable.");
             return Result.Succeeded;
@@ -92,13 +98,24 @@ namespace Bcfier.OpenBim.Revit2024
         }
     }
 
+    internal static class OperationGate
+    {
+        private static int active;
+        internal static bool TryEnter() => Interlocked.CompareExchange(ref active, 1, 0) == 0;
+        internal static void Exit() => Interlocked.Exchange(ref active, 0);
+    }
+
     [Transaction(TransactionMode.Manual)]
     public sealed class SendCommand : IExternalCommand
     {
-        private static int sending;
         public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
         {
-            if (Interlocked.CompareExchange(ref sending, 1, 0) != 0)
+            return Run(data, ref message, false);
+        }
+
+        internal static Result Run(ExternalCommandData data, ref string message, bool update)
+        {
+            if (!OperationGate.TryEnter())
             {
                 TaskDialog.Show("Open BIM Suite", "A model transfer is already in progress.");
                 return Result.Cancelled;
@@ -118,14 +135,15 @@ namespace Bcfier.OpenBim.Revit2024
                     return Result.Cancelled;
                 }
 
+                if (update) FederationTransfer.Previous(package);
                 // Replacing a viewer session is explicit. Never silently discard another federation.
                 var confirm = new TaskDialog("Open BIM Suite - federation preview")
                 {
-                    MainInstruction = "Replace the models currently open in Open BIM Suite?",
+                    MainInstruction = update ? "Update the previous coordination federation?" : "Replace the models currently open in Open BIM Suite?",
                     MainContent = package.Summary() +
-                        "\n\nSave any existing viewer/issue work first. This preview loads source IFC coordinates, " +
-                        "not Revit link-instance placements. Check at least three reference points against Revit " +
-                        "before running any clash test. Reload updated IFC links in Revit first.\n\nNative RVT links and nested links are outside this preview.",
+                        "\n\nSave any existing viewer/issue work first. We attempt to align against spatially distributed matching IFC GUIDs. " +
+                        "If the fit fails, review the partial preview and alignment log; do not run clashes. Inspect control points manually " +
+                        "before relying on results. Reload updated IFC links in Revit first.\n\nNative RVT links and nested links are outside this preview.",
                     CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.Cancel,
                     DefaultButton = TaskDialogResult.Cancel
                 };
@@ -138,18 +156,14 @@ namespace Bcfier.OpenBim.Revit2024
                     string outcome;
                     try
                     {
-                        package.VerifySources();
-                        using (var client = new SuiteMcpClient(path))
-                            client.OpenFederation(package.ModelPaths());
-                        outcome = "Open BIM Suite reported all expected filenames loaded. "
-                            + "Placement is NOT verified. Review alignment before clash detection.";
+                        outcome = FederationTransfer.Run(path, package, update);
                     }
                     catch (Exception ex)
                     {
                         outcome = "Transfer failed or could not be verified: " + ex.Message
                             + "\nOpen BIM Suite may contain a partially loaded federation.";
                     }
-                    finally { Interlocked.Exchange(ref sending, 0); }
+                    finally { OperationGate.Exit(); }
                     try
                     {
                         File.WriteAllText(Path.Combine(package.DirectoryPath, "transfer-result.txt"), outcome);
@@ -163,7 +177,14 @@ namespace Bcfier.OpenBim.Revit2024
                 return Result.Succeeded;
             }
             catch (Exception ex) { message = ex.Message; return Result.Failed; }
-            finally { if (!started) Interlocked.Exchange(ref sending, 0); }
+            finally { if (!started) OperationGate.Exit(); }
         }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class UpdateCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+        { return SendCommand.Run(data, ref message, true); }
     }
 }

@@ -19,6 +19,8 @@ namespace Bcfier.OpenBim.Revit2024
         public string SourceResolution { get; set; }
         public string[] PathHints { get; set; }
         public string[] ReferenceWarnings { get; set; }
+        public List<ControlElement> Controls { get; set; }
+        public string Sha256 { get; set; }
         public long? SourceBytes { get; set; }
         public string SourceLastWriteUtc { get; set; }
         public double[] OriginMm { get; set; }
@@ -33,6 +35,10 @@ namespace Bcfier.OpenBim.Revit2024
         public string CreatedUtc { get; set; }
         public string RevitVersion { get; set; }
         public string HostTitle { get; set; }
+        public string HostIdentity { get; set; }
+        public string HostDocumentPath { get; set; }
+        public List<ControlElement> HostControls { get; set; }
+        public string HostSha256 { get; set; }
         public string HostIfcPath { get; set; }
         public string DirectoryPath { get; set; }
         public string HostCoordinateBase { get; set; }
@@ -50,10 +56,13 @@ namespace Bcfier.OpenBim.Revit2024
 
             var package = new CoordinationPackage
             {
-                Schema = "bcfier.openbim.coordination-preview/1",
+                Schema = "bcfier.openbim.coordination-preview/2",
                 CreatedUtc = DateTime.UtcNow.ToString("o"),
                 RevitVersion = doc.Application.VersionNumber,
                 HostTitle = doc.Title,
+                HostIdentity = doc.ProjectInformation.UniqueId,
+                HostDocumentPath = doc.PathName,
+                HostControls = RevitElements.Sample(doc, Transform.Identity, true),
                 HostCoordinateBase = "Shared",
                 Links = Inventory(doc)
             };
@@ -104,7 +113,7 @@ namespace Bcfier.OpenBim.Revit2024
             return package;
         }
 
-        private void WriteManifest()
+        internal void WriteManifest()
         {
             File.WriteAllText(Path.Combine(DirectoryPath, "coordination-manifest.json"),
                 Json.Create().Serialize(this));
@@ -158,6 +167,8 @@ namespace Bcfier.OpenBim.Revit2024
                     Kind = "unresolved"
                 };
                 ResolveSource(doc.PathName, record);
+                if (record.Loaded && !record.Nested && record.Kind == "ifc")
+                    record.Controls = RevitElements.Sample(loaded, transform, false);
                 result.Add(record);
             }
             return result.OrderBy(x => x.InstanceName).ThenBy(x => x.InstanceUniqueId).ToList();
@@ -266,7 +277,7 @@ namespace Bcfier.OpenBim.Revit2024
                 + "\nUnresolved loaded links: " + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "unresolved")
                 + "\nExcluded native RVT: " + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "native-rvt")
                 + "\nExcluded unloaded/nested: " + Links.Count(l => !l.Loaded || l.Nested)
-                + "\nPlacement is recorded but not applied or verified.";
+                + "\nPlacement will be checked against matched IFC geometry after loading; manual validation remains required.";
         }
     }
 

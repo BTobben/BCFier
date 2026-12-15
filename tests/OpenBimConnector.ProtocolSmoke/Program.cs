@@ -18,7 +18,8 @@ internal static class Program
             Expect(args[0], paths, "old", "batch federation");
             Expect(args[0], paths, "error", "synthetic load failure");
             Expect(args[0], paths, "partial", "model list differs");
-            Console.WriteLine("All four protocol smoke tests passed.");
+            LogicTests.Run();
+            Console.WriteLine("All protocol and logic smoke tests passed.");
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

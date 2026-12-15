@@ -54,7 +54,7 @@ The class that handles the settings file is under `Bcfier.Data.Utils.UserSetting
 
 ## Open BIM Suite connector (Revit 2024 preview)
 
-An independent first-stage connector for local IFC federation is under [`Bcfier.OpenBim.Revit2024`](Bcfier.OpenBim.Revit2024/README.md). It inventories links, exports the host and sends a batch preview through the Suite MCP adapter. Placement and BCF round-tripping are not yet verified; see the module's limitations and build instructions.
+An independent Revit 2024 preview connector is under [`Bcfier.OpenBim.Revit2024`](Bcfier.OpenBim.Revit2024/README.md). It exports the host, reuses original IFC links, aligns sampled IFC identities, incrementally replaces revised models, pulls BCF issues and navigates to exact matching Revit elements. Live Revit/Suite testing is still required; see the module's limitations and build instructions.
 
 ## Autodesk Revit Addin
 The module for Autodesk Revit is in `Bcfier.Revit`,.

@@ -66,7 +66,12 @@ namespace Bcfier.OpenBim.Revit2024
                 throw new InvalidOperationException("Installed MCP version lacks batch federation support; update Open BIM Suite.");
 
             Call((string)open["name"], new { paths, add = false }, 930);
-            var result = Call((string)list["name"], new { }, 60);
+            VerifyModels(paths, (string)list["name"]);
+        }
+
+        internal void VerifyModels(string[] paths, string name = "list_models")
+        {
+            var result = Call(name, new { }, 60);
             var found = AsArray(result["models"]).Select(x => (string)AsObject(x)["file"])
                 .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
             var expected = paths.Select(Path.GetFileName).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -80,7 +85,7 @@ namespace Bcfier.OpenBim.Revit2024
             return value.TryGetValue("name", out name) && (Equals(name, first) || Equals(name, second));
         }
 
-        private Dictionary<string, object> Call(string name, object arguments, int timeout)
+        internal Dictionary<string, object> Call(string name, object arguments, int timeout)
         {
             var result = Request("tools/call", new { name, arguments }, timeout);
             object failed;
@@ -125,13 +130,13 @@ namespace Bcfier.OpenBim.Revit2024
             stream.Write(bytes, 0, bytes.Length);
             stream.Flush();
         }
-        private static Dictionary<string, object> AsObject(object o)
+        internal static Dictionary<string, object> AsObject(object o)
         {
             var result = o as Dictionary<string, object>;
             if (result == null) throw new InvalidDataException("Expected a JSON object in MCP response.");
             return result;
         }
-        private static IEnumerable<object> AsArray(object o)
+        internal static IEnumerable<object> AsArray(object o)
         {
             var a = o as IEnumerable;
             if (a == null || o is string || o is IDictionary)

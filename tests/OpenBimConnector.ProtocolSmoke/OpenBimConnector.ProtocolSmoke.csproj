@@ -7,6 +7,12 @@
   <ItemGroup>
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\SuiteMcpClient.cs" Link="SuiteMcpClient.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\Json.cs" Link="Json.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\RigidPlacement.cs" Link="RigidPlacement.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\BcfArchive.cs" Link="BcfArchive.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\IfcSourceControls.cs" Link="IfcSourceControls.cs" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Web.Extensions" />
   </ItemGroup>
 </Project>

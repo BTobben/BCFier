@@ -1,0 +1,19 @@
+name: Open BIM connector smoke tests
+on:
+  pull_request:
+    paths:
+      - 'Bcfier.OpenBim.Revit2024/**'
+      - 'tests/**'
+      - '.github/workflows/openbim-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run isolated protocol and logic tests
+        shell: pwsh
+        run: ./tests/Run-OpenBimProtocolSmoke.ps1

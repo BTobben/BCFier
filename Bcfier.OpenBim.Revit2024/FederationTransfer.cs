@@ -25,7 +25,7 @@ namespace Bcfier.OpenBim.Revit2024
             }
         }
 
-        internal static CoordinationPackage Previous(CoordinationPackage package)
+        internal static CoordinationPackage Previous(CoordinationPackage package, bool checkScope = true)
         {
             if (string.IsNullOrWhiteSpace(package.HostDocumentPath))
                 throw new InvalidOperationException("Save the project before incremental updates.");
@@ -35,6 +35,10 @@ namespace Bcfier.OpenBim.Revit2024
             if (previous.Schema != package.Schema || previous.HostIdentity != package.HostIdentity ||
                 !string.Equals(previous.HostDocumentPath, package.HostDocumentPath, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Previous federation identity does not match the current project.");
+            if (checkScope && (!string.Equals(previous.ExportScope, package.ExportScope, StringComparison.Ordinal) ||
+                previous.ExportViewUniqueId != package.ExportViewUniqueId ||
+                previous.HostActiveViewPhaseId != package.HostActiveViewPhaseId))
+                throw new InvalidOperationException("Host export scope/view/phase changed. Send a new full preview.");
             var a = Active(previous).Select(x => x.InstanceUniqueId).OrderBy(x => x).ToArray();
             var b = Active(package).Select(x => x.InstanceUniqueId).OrderBy(x => x).ToArray();
             if (!a.SequenceEqual(b)) throw new InvalidOperationException("The loaded IFC instances changed. Send a new full preview.");
@@ -55,7 +59,13 @@ namespace Bcfier.OpenBim.Revit2024
         {
             package.VerifySources();
             package.HostSha256 = Digest(package.HostIfcPath);
-            foreach (var link in Active(package)) link.Sha256 = Digest(link.SourcePath);
+            foreach (var link in Active(package))
+            {
+                var digest = Digest(link.SourcePath);
+                if (!string.IsNullOrEmpty(link.Sha256) && link.Sha256 != digest)
+                    throw new IOException("IFC content changed after preflight: " + Path.GetFileName(link.SourcePath));
+                link.Sha256 = digest;
+            }
             package.VerifySources();
             package.WriteManifest();
             var report = new List<string>();

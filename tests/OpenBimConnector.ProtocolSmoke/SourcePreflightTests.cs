@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Bcfier.OpenBim.Revit2024;
+
+internal static class SourcePreflightTests
+{
+    internal static void Run()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "bcfier-source-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string host = Path.Combine(dir, "host.rvt");
+            string src = Path.Combine(dir, "bouwkundig-één.ifc");
+            string cache = src + ".RVT";
+            WriteIfc(src, 1);
+            File.WriteAllText(cache, "synthetic cache");
+            DateTime stamp = DateTime.UtcNow.AddMinutes(-5);
+            File.SetLastWriteTimeUtc(src, stamp);
+            File.SetLastWriteTimeUtc(cache, stamp.AddMinutes(1));
+
+            var link = Link(cache);
+            IfcLinkSources.Resolve(host, link);
+            Check(link.Kind == "ifc" && link.SourcePath == src && link.ConfirmedSourceControls == 4 &&
+                link.SourceResolution.StartsWith("Cache sibling") && link.Sha256 == IfcLinkSources.Digest(src),
+                "cache sibling reused with complete GUID sample and digest");
+            var relative = Link(Path.GetFileName(cache));
+            IfcLinkSources.Resolve(host, relative);
+            Check(relative.SourcePath == src, "relative cache resolved against saved host directory");
+            var direct = Link(cache, src);
+            IfcLinkSources.Resolve(host, direct);
+            Check(direct.SourcePath == src && direct.SourceResolution.StartsWith("Explicit IFC"), "explicit IFC preferred");
+            var preflight = new CoordinationPackage { Links = new List<LinkRecord> { direct } };
+            Check(preflight.HostIfcPath == null && preflight.TransferBlockers().Length == 0,
+                "preflight succeeds without an exported host");
+
+            File.SetLastWriteTimeUtc(src, stamp.AddMinutes(2));
+            var stale = Link(cache);
+            IfcLinkSources.Resolve(host, stale);
+            Check(stale.Kind == "unresolved" && stale.SourceResolution.Contains("newer") &&
+                stale.SourceCandidateNeedsReview, "newer source blocked before host export");
+            File.SetLastWriteTimeUtc(src, stamp);
+
+            string wrong = Path.Combine(dir, "wrong.ifc");
+            WriteIfc(wrong, 9);
+            Check(!IfcLinkSources.Assign(host, stale, wrong, "Manual", true) &&
+                stale.SourceResolution.Contains("GUID sample"), "manual incorrect IFC rejected");
+            Check(IfcLinkSources.Assign(host, stale, src, "Manual", true), "manual correct source accepted");
+
+            string second = Path.Combine(dir, "duplicate.ifc");
+            WriteIfc(second, 1);
+            var ambiguous = Link(src, second);
+            IfcLinkSources.Resolve(host, ambiguous);
+            Check(ambiguous.Kind == "unresolved" && ambiguous.SourceResolution.Contains("Multiple") &&
+                ambiguous.SourceCandidateNeedsReview, "multiple explicit IFCs require manual resolution");
+            var absent = Link(Path.Combine(dir, "missing.ifc.RVT"));
+            IfcLinkSources.Resolve(host, absent);
+            Check(absent.Kind == "unresolved" && absent.SourcePath == null, "missing IFC cache sibling does not guess");
+            var native = Link(Path.Combine(dir, "native.rvt"));
+            IfcLinkSources.Resolve(host, native);
+            Check(native.Kind == "native-rvt", "native RVT distinguished from generated cache");
+            Check(new CoordinationPackage { Links = new List<LinkRecord> { native } }.TransferBlockers().Length == 1,
+                "native RVT cannot silently disappear from federation");
+            Check(IfcLinkSources.Assign(host, native, src, "Separate RVT IFC", true) && native.OriginalKind == "native-rvt",
+                "separately exported native RVT IFC accepted after identity checks");
+
+            var duplicate = new CoordinationPackage { Links = new List<LinkRecord> { direct, native } };
+            Check(duplicate.TransferBlockers().Any(b => b.Contains("duplicate basename")), "duplicate instance blocked before export");
+
+            var changed = new CoordinationPackage { Links = new List<LinkRecord> { direct } };
+            // Same size and timestamp but different bytes: hash, not just file metadata, must detect it.
+            string data = File.ReadAllText(src);
+            File.WriteAllText(src, data.Replace("IFCWALL", "IFCSLAB"));
+            File.SetLastWriteTimeUtc(src, stamp);
+            bool hashRejected = false;
+            try { changed.VerifyLinkSources(true); }
+            catch (IOException ex) { hashRejected = ex.Message.Contains("content changed"); }
+            Check(hashRejected, "preflight digest detects same-size timestamp-preserved content change");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    private static LinkRecord Link(params string[] hints)
+    {
+        var points = new[] { new[] { 0d, 0, 0 }, new[] { 3d, 0, 1 }, new[] { 0d, 4, 2 }, new[] { 3d, 4, 3 } };
+        return new LinkRecord
+        {
+            Loaded = true, InstanceName = Path.GetFileName(hints[0]), PathHints = hints,
+            Controls = points.Select((p, i) => new ControlElement { Guid = (i+1).ToString("D22"), HostCenterMetres = p }).ToList()
+        };
+    }
+
+    private static void WriteIfc(string file, int first) =>
+        File.WriteAllLines(file, Enumerable.Range(first, 4).Select(n => "#" + n + "=IFCWALL('" + n.ToString("D22") + "',$,$,$,$,$,$,$);"));
+
+    private static void Check(bool success, string name)
+    {
+        if (!success) throw new Exception("FAIL: " + name);
+        Console.WriteLine("PASS: " + name);
+    }
+}

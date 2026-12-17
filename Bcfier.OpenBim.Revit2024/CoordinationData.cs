@@ -21,6 +21,12 @@ namespace Bcfier.OpenBim.Revit2024
         public bool Loaded { get; set; }
         public bool Nested { get; set; }
         public string Kind { get; set; }
+        public string OriginalKind { get; set; }
+        public string CachePath { get; set; }
+        public string CacheLastWriteUtc { get; set; }
+        public int ConfirmedSourceControls { get; set; }
+        public string SourceError { get; set; }
+        public bool SourceCandidateNeedsReview { get; set; }
         public string SourcePath { get; set; }
         public string SourceResolution { get; set; }
         public string[] PathHints { get; set; }
@@ -52,6 +58,12 @@ namespace Bcfier.OpenBim.Revit2024
         public double HostProjectPositionAngleRadians { get; set; }
         public string HostActiveViewPhaseId { get; set; }
         public List<LinkRecord> Links { get; set; }
+        public string ExportScope { get; set; }
+        public string ExportViewUniqueId { get; set; }
+        public string ExportViewName { get; set; }
+        public bool SourceRevisionsConfirmedByUser { get; set; }
+        public string ExportStatus { get; set; }
+        public string[] IfcAssemblies { get; set; }
 
         internal void WriteManifest()
         {
@@ -68,10 +80,10 @@ namespace Bcfier.OpenBim.Revit2024
         public string[] TransferBlockers()
         {
             var loaded = Links.Where(l => l.Loaded && !l.Nested).ToArray();
-            var errors = loaded.Where(l => l.Kind == "unresolved")
-                .Select(l => "Unresolved link: " + l.InstanceName).ToList();
+            var errors = loaded.Where(l => l.Kind != "ifc" || string.IsNullOrEmpty(l.SourcePath))
+                .Select(l => "Unresolved link: " + l.InstanceName + " — " + l.SourceResolution).ToList();
             // Revit can place the same IFC more than once. Sending a source once would lose instances.
-            foreach (var duplicate in ModelPaths().GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            foreach (var duplicate in ModelPaths().Where(p => !string.IsNullOrEmpty(p)).GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
                 .Where(g => g.Count() > 1))
                 errors.Add("Repeated IFC instance or duplicate basename: " + duplicate.Key);
             return errors.ToArray();
@@ -81,21 +93,29 @@ namespace Bcfier.OpenBim.Revit2024
         {
             if (!File.Exists(HostIfcPath) || new FileInfo(HostIfcPath).Length == 0)
                 throw new IOException("Host IFC missing.");
+            VerifyLinkSources(false);
+        }
+
+        internal void VerifyLinkSources(bool checkDigest)
+        {
             foreach (var link in Links.Where(l => l.Loaded && !l.Nested && l.Kind == "ifc"))
             {
                 var current = new FileInfo(link.SourcePath);
                 if (!current.Exists || current.Length != link.SourceBytes ||
                     current.LastWriteTimeUtc.ToString("o") != link.SourceLastWriteUtc)
                     throw new IOException("IFC changed since inventory: " + Path.GetFileName(link.SourcePath));
+                if (checkDigest && !string.IsNullOrEmpty(link.Sha256) && IfcLinkSources.Digest(link.SourcePath) != link.Sha256)
+                    throw new IOException("IFC content changed since preflight: " + Path.GetFileName(link.SourcePath));
             }
         }
 
         public string Summary()
         {
-            return "Host: " + HostTitle + "\nLoaded IFC instances with resolved sources: "
+            return "Host: " + HostTitle + "\nExport scope: " + ExportScope +
+                (ExportViewName == null ? "" : " — " + ExportViewName) + "\nLoaded links with resolved IFC sources: "
                 + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "ifc")
                 + "\nUnresolved loaded links: " + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "unresolved")
-                + "\nExcluded native RVT: " + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "native-rvt")
+                + "\nNative RVT still requiring separate IFC: " + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "native-rvt")
                 + "\nExcluded unloaded/nested: " + Links.Count(l => !l.Loaded || l.Nested)
                 + "\nPlacement will be checked against matched IFC geometry after loading; manual validation remains required.";
         }

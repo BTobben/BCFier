@@ -135,9 +135,12 @@ namespace Bcfier.OpenBim.Revit2024
                 var type = doc.GetElement(instance.GetTypeId()) as RevitLinkType;
                 var linked = instance.GetLinkDocument();
                 if (linked == null || type == null || type.IsNestedLink) continue;
-                // Always try retained IFC GUIDs in linked docs. Do not compute a new identity
-                // for cached linked IFC elements: it would refer to the cache, not the original.
-                Search(linked, instance, instance.GetTotalTransform(), false, wanted, results);
+                // Always try retained IFC GUIDs. Only proven native RVT links may also use
+                // Revit export identities; a generated IFC cache has its own unrelated export IDs.
+                var record = new LinkRecord { TypeName = type.Name,
+                    PathHints = CoordinationPackage.ReferenceHints(type, linked, new List<string>()) };
+                Search(linked, instance, instance.GetTotalTransform(),
+                    IfcLinkSources.Classify(record) == "native-rvt", wanted, results);
             }
             var missing = results.Where(k => k.Value.Count == 0).Select(k => k.Key).ToArray();
             var ambiguous = results.Where(k => k.Value.Count > 1).Select(k => k.Key).ToArray();

@@ -14,8 +14,10 @@ namespace Bcfier.OpenBim.Revit2024
         public Result OnStartup(UIControlledApplication app)
         {
             var panel = app.CreateRibbonPanel("Open BIM Suite");
+            Add(panel, "Preflight", "Model\npreflight", typeof(PreflightCommand),
+                "Inspect link sources and revisions without starting IFC export or changing the viewer.");
             Add(panel, "PreparePackage", "Prepare\npackage", typeof(PrepareCommand),
-                "Export the host and inventory the original IFC links without opening the viewer.");
+                "Inspect sources and export the host for diagnosis, without opening the viewer.");
             Add(panel, "SendPreview", "Send\npreview", typeof(SendCommand),
                 "Open a local IFC federation preview in Open BIM Suite. Check coordinates before clash tests.");
             Add(panel, "UpdateModels", "Update\nmodels", typeof(UpdateCommand),
@@ -89,9 +91,36 @@ namespace Bcfier.OpenBim.Revit2024
             try
             {
                 var document = data.Application.ActiveUIDocument?.Document;
-                var package = CoordinationPackage.Create(document);
+                var package = CoordinationPackage.Inspect(document);
+                View3D view;
+                using (var form = new PreflightForm(document, package, false, true, false))
+                {
+                    if (form.ShowDialog() != DialogResult.OK) return Result.Cancelled;
+                    view = form.SelectedView;
+                }
+                package.ExportHost(document, view);
                 TaskDialog.Show("Open BIM Suite", package.Summary() +
-                    "\n\nPackage: " + package.DirectoryPath + "\nNo models have been sent.");
+                    "\n\nHost IFC: " + package.HostIfcPath +
+                    "\nPackage: " + package.DirectoryPath + "\nDiagnostic only. No models have been sent.");
+                return Result.Succeeded;
+            }
+            catch (Exception ex) { message = ex.Message; return Result.Failed; }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class PreflightCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+        {
+            try
+            {
+                var document = data.Application.ActiveUIDocument?.Document;
+                var package = CoordinationPackage.Inspect(document);
+                using (var form = new PreflightForm(document, package, true, false, false))
+                    form.ShowDialog();
+                TaskDialog.Show("Open BIM Suite", "Preflight inventory: " + package.DirectoryPath +
+                    "\nNo IFC export or viewer operation was started.");
                 return Result.Succeeded;
             }
             catch (Exception ex) { message = ex.Message; return Result.Failed; }
@@ -123,19 +152,21 @@ namespace Bcfier.OpenBim.Revit2024
             bool started = false;
             try
             {
+                var document = data.Application.ActiveUIDocument?.Document;
+                var package = CoordinationPackage.Inspect(document);
+                View3D view;
+                using (var form = new PreflightForm(document, package, false, false, update))
+                {
+                    if (form.ShowDialog() != DialogResult.OK) return Result.Cancelled;
+                    view = form.SelectedView;
+                }
+                var blockers = package.TransferBlockers();
+                if (blockers.Length != 0)
+                    throw new InvalidOperationException("Preview blocked before export:\n" + string.Join("\n", blockers));
+                if (update) FederationTransfer.Previous(package);
                 var executable = LocalSettings.Read();
                 if (!File.Exists(executable)) executable = LocalSettings.Choose();
                 if (executable == null) return Result.Cancelled;
-                var package = CoordinationPackage.Create(data.Application.ActiveUIDocument?.Document);
-                var blockers = package.TransferBlockers();
-                if (blockers.Length != 0)
-                {
-                    TaskDialog.Show("Open BIM Suite", "Preview not sent:\n" + string.Join("\n", blockers)
-                        + "\n\nInventory and host IFC: " + package.DirectoryPath);
-                    return Result.Cancelled;
-                }
-
-                if (update) FederationTransfer.Previous(package);
                 // Replacing a viewer session is explicit. Never silently discard another federation.
                 var confirm = new TaskDialog("Open BIM Suite - federation preview")
                 {
@@ -143,12 +174,17 @@ namespace Bcfier.OpenBim.Revit2024
                     MainContent = package.Summary() +
                         "\n\nSave any existing viewer/issue work first. We attempt to align against spatially distributed matching IFC GUIDs. " +
                         "If the fit fails, review the partial preview and alignment log; do not run clashes. Inspect control points manually " +
-                        "before relying on results. Reload updated IFC links in Revit first.\n\nNative RVT links and nested links are outside this preview.",
+                        "before relying on results. Reload updated IFC links in Revit first. Nested/unloaded links are excluded. " +
+                        "Filtered exports omit hidden host geometry; linked IFCs are reused in full.",
                     CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.Cancel,
                     DefaultButton = TaskDialogResult.Cancel
                 };
                 if (confirm.Show() != TaskDialogResult.Yes) return Result.Cancelled;
 
+                // Verify all source bytes before paying the cost of the host export.
+                package.VerifyLinkSources(true);
+                package.ExportHost(document, view, true);
+                package.VerifyLinkSources(false);
                 // Only plain DTOs, file IO and MCP run on the worker. No Revit API off the command thread.
                 var path = executable;
                 Task.Run(() =>

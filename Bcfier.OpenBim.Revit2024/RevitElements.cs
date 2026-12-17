@@ -31,11 +31,12 @@ namespace Bcfier.OpenBim.Revit2024
             return ids;
         }
 
-        internal static IEnumerable<Element> Physical(Document doc)
+        internal static IEnumerable<Element> Physical(Document doc, View view = null)
         {
-            return new FilteredElementCollector(doc).WhereElementIsNotElementType()
+            var collector = view == null ? new FilteredElementCollector(doc) : new FilteredElementCollector(doc, view.Id);
+            return collector.WhereElementIsNotElementType()
                 .Where(e => e.Category != null && e.Category.CategoryType == CategoryType.Model &&
-                    !e.ViewSpecific && !(e is RevitLinkInstance));
+                    !e.ViewSpecific && !(e is RevitLinkInstance) && (view == null || !e.IsHidden(view)));
         }
 
         internal static double[] Metres(XYZ p)
@@ -55,14 +56,14 @@ namespace Bcfier.OpenBim.Revit2024
 
         // Candidate centres are sampled in the source geometry frame, then moved by Revit's
         // actual instance transform. Compare multiple spatially distributed matching GUIDs.
-        internal static List<ControlElement> Sample(Document doc, Transform placement, bool native)
+        internal static List<ControlElement> Sample(Document doc, Transform placement, bool native, View view = null)
         {
             var candidates = new List<ControlElement>();
-            foreach (var e in Physical(doc))
+            foreach (var e in Physical(doc, view))
             {
                 try
                 {
-                    var box = e.get_BoundingBox(null);
+                    var box = e.get_BoundingBox(view);
                     if (box == null || !box.Enabled || box.Min.DistanceTo(box.Max) < 0.01) continue;
                     var ids = Identities(e, native).ToArray();
                     // Prefer IFC_GUID; two competing identities are not a safe control point.

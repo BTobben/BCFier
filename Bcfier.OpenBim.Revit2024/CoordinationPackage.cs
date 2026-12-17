@@ -8,7 +8,7 @@ namespace Bcfier.OpenBim.Revit2024
 {
     public sealed partial class CoordinationPackage
     {
-        public static CoordinationPackage Create(Document doc)
+        internal static CoordinationPackage Inspect(Document doc)
         {
             if (doc == null || doc.IsFamilyDocument || doc.IsLinked || doc.IsReadOnly || doc.IsModifiable)
                 throw new InvalidOperationException("Open an editable Revit project, outside an active transaction.");
@@ -17,64 +17,120 @@ namespace Bcfier.OpenBim.Revit2024
 
             var package = new CoordinationPackage
             {
-                Schema = "bcfier.openbim.coordination-preview/2",
+                Schema = "bcfier.openbim.coordination-preview/3",
                 CreatedUtc = DateTime.UtcNow.ToString("o"),
                 RevitVersion = doc.Application.VersionNumber,
                 HostTitle = doc.Title,
                 HostIdentity = doc.ProjectInformation.UniqueId,
                 HostDocumentPath = doc.PathName,
-                HostControls = RevitElements.Sample(doc, Transform.Identity, true),
                 HostCoordinateBase = "Shared",
-                Links = Inventory(doc)
+                ExportScope = "Full model",
+                ExportStatus = "Preflight started; no export",
+                IfcAssemblies = LoadedIfcAssemblies(),
+                Links = new List<LinkRecord>()
             };
             var position = doc.ActiveProjectLocation.GetProjectPosition(XYZ.Zero);
             package.HostSharedOriginMm = new[] { Mm(position.EastWest), Mm(position.NorthSouth), Mm(position.Elevation) };
             package.HostProjectPositionAngleRadians = position.Angle;
-            var phase = doc.ActiveView?.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId();
-            package.HostActiveViewPhaseId = phase?.Value.ToString();
-
             package.DirectoryPath = Path.Combine(LocalSettings.Root, "Packages",
                 DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(package.DirectoryPath);
-            // Preserve a diagnostic inventory even if export fails.
             package.WriteManifest();
-            var name = "host-" + Guid.NewGuid().ToString("N") + ".ifc";
-            var target = Path.Combine(package.DirectoryPath, name);
-            using (var options = new IFCExportOptions())
+            try
             {
-                options.FileVersion = IFCVersion.IFC4RV;
-                // The host is exported once, without embedding its linked models.
-                options.FilterViewId = ElementId.InvalidElementId;
-                options.AddOption("SitePlacement", "Shared");
-                options.AddOption("ExportLinkedFiles", "DontExport");
-                options.AddOption("VisibleElementsOfCurrentView", "false");
-                options.AddOption("StoreIFCGUID", "false");
-                options.AddOption("ExportIFCCommonPropertySets", "true");
-                if (phase != null && phase != ElementId.InvalidElementId)
-                    options.AddOption("ActivePhaseId", phase.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
-
-                using (var transaction = new Transaction(doc, "Open BIM Suite - temporary IFC export"))
-                {
-                    if (transaction.Start() != TransactionStatus.Started)
-                        throw new InvalidOperationException("Could not start IFC export transaction.");
-                    bool exported;
-                    try { exported = doc.Export(package.DirectoryPath, name, options); }
-                    finally
-                    {
-                        if (transaction.RollBack() != TransactionStatus.RolledBack)
-                            throw new InvalidOperationException("Temporary IFC export transaction did not roll back.");
-                    }
-                    if (!exported || !File.Exists(target) || new FileInfo(target).Length == 0)
-                        throw new IOException("Revit did not produce the host IFC. Inventory: " + package.DirectoryPath);
-                }
+                package.Links = Inventory(doc, package);
+                package.ExportStatus = "Preflight completed; no export";
+                package.WriteManifest();
+                return package;
             }
-
-            package.HostIfcPath = target;
-            package.WriteManifest();
-            return package;
+            catch (Exception ex)
+            {
+                package.ExportStatus = "Preflight failed: " + ex.Message;
+                package.WriteManifest();
+                throw new InvalidOperationException(ex.Message + "\nInventory: " + package.DirectoryPath, ex);
+            }
         }
 
-        private static List<LinkRecord> Inventory(Document doc)
+        internal void SetScope(Document doc, View3D view)
+        {
+            if (view != null && (view.IsTemplate || view.IsPerspective || view.IsTemporaryHideIsolateActive()))
+                throw new InvalidOperationException("Choose a non-perspective 3D view without temporary hide/isolate; use permanent visibility settings.");
+            ExportScope = view == null ? "Full model" : "Coordination view";
+            ExportViewUniqueId = view?.UniqueId;
+            ExportViewName = view?.Name;
+            var phase = ((View)view ?? doc.ActiveView)?.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId();
+            HostActiveViewPhaseId = phase?.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            WriteManifest();
+        }
+
+        internal void ExportHost(Document doc, View3D view, bool requireControls = false)
+        {
+            SetScope(doc, view);
+            var name = "host-" + Guid.NewGuid().ToString("N") + ".ifc";
+            var target = Path.Combine(DirectoryPath, name);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            ExportStatus = "Collecting host controls (no IFC export yet)";
+            WriteManifest();
+            try
+            {
+                HostControls = RevitElements.Sample(doc, Transform.Identity, true, view);
+                if (requireControls)
+                {
+                    if (HostControls.Count < 4)
+                        throw new InvalidOperationException("The selected host scope has fewer than four candidate control GUIDs. Choose a larger 3D coordination view or use Prepare package for a host-only diagnostic.");
+                    RigidPlacement.Fit(HostControls.Select(c => new PointPair { From = c.HostCenterMetres, To = c.HostCenterMetres }).ToList());
+                }
+                ExportStatus = "Host IFC export started: " + target;
+                IfcAssemblies = LoadedIfcAssemblies();
+                WriteManifest();
+                using (var options = new IFCExportOptions())
+                {
+                    options.FileVersion = IFCVersion.IFC4RV;
+                    options.FilterViewId = view == null ? ElementId.InvalidElementId : view.Id;
+                    options.AddOption("SitePlacement", "Shared");
+                    options.AddOption("ExportLinkedFiles", "DontExport");
+                    options.AddOption("VisibleElementsOfCurrentView", view == null ? "false" : "true");
+                    options.AddOption("StoreIFCGUID", "false");
+                    options.AddOption("ExportIFCCommonPropertySets", "true");
+                    if (!string.IsNullOrEmpty(HostActiveViewPhaseId) && HostActiveViewPhaseId != "-1")
+                        options.AddOption("ActivePhaseId", HostActiveViewPhaseId);
+
+                    using (var transaction = new Transaction(doc, "Open BIM Suite - temporary IFC export"))
+                    {
+                        if (transaction.Start() != TransactionStatus.Started)
+                            throw new InvalidOperationException("Could not start IFC export transaction.");
+                        bool exported;
+                        try { exported = doc.Export(DirectoryPath, name, options); }
+                        finally
+                        {
+                            if (transaction.RollBack() != TransactionStatus.RolledBack)
+                                throw new InvalidOperationException("Temporary IFC export transaction did not roll back.");
+                        }
+                        if (!exported || !File.Exists(target) || new FileInfo(target).Length == 0)
+                            throw new IOException("Revit did not produce the host IFC.");
+                    }
+                }
+                HostIfcPath = target;
+                ExportStatus = "Host IFC export completed in " + timer.Elapsed.TotalSeconds.ToString("F1",
+                    System.Globalization.CultureInfo.InvariantCulture) + " seconds";
+            }
+            catch (Exception ex)
+            {
+                ExportStatus = "Host export failed: " + ex.Message;
+                throw new InvalidOperationException(ex.Message + "\nInventory: " + DirectoryPath, ex);
+            }
+            finally
+            {
+                IfcAssemblies = LoadedIfcAssemblies();
+                WriteManifest();
+            }
+        }
+
+        private static string[] LoadedIfcAssemblies() =>
+            AppDomain.CurrentDomain.GetAssemblies().Where(a => a.GetName().Name.IndexOf("IFC", StringComparison.OrdinalIgnoreCase) >= 0)
+                .Select(a => a.FullName).OrderBy(n => n).ToArray();
+
+        private static List<LinkRecord> Inventory(Document doc, CoordinationPackage package)
         {
             var result = new List<LinkRecord>();
             foreach (var instance in new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance))
@@ -82,29 +138,8 @@ namespace Bcfier.OpenBim.Revit2024
             {
                 var type = doc.GetElement(instance.GetTypeId()) as RevitLinkType;
                 var loaded = instance.GetLinkDocument();
-                var hints = new List<string>();
                 var warnings = new List<string>();
-                if (type != null)
-                {
-                    try
-                    {
-                        foreach (var reference in type.GetExternalResourceReferences().Values)
-                        {
-                            hints.Add(reference.InSessionPath);
-                            foreach (var value in reference.GetReferenceInformation().Values)
-                                if (IsIfc(value) || IsIfcCache(value)) hints.Add(value);
-                        }
-                    }
-                    catch (Exception ex) { warnings.Add("Resource reference: " + ex.Message); }
-                    try
-                    {
-                        if (type.IsExternalFileReference())
-                            hints.Add(ModelPathUtils.ConvertModelPathToUserVisiblePath(
-                                type.GetExternalFileReference().GetAbsolutePath()));
-                    }
-                    catch (Exception ex) { warnings.Add("File reference: " + ex.Message); }
-                }
-                if (loaded != null) hints.Add(loaded.PathName);
+                var hints = ReferenceHints(type, loaded, warnings);
                 var transform = instance.GetTotalTransform();
                 var record = new LinkRecord
                 {
@@ -117,82 +152,58 @@ namespace Bcfier.OpenBim.Revit2024
                     BasisX = Vector(transform.BasisX),
                     BasisY = Vector(transform.BasisY),
                     BasisZ = Vector(transform.BasisZ),
-                    PathHints = hints.Where(h => !string.IsNullOrWhiteSpace(h)).Distinct().ToArray(),
+                    PathHints = hints,
                     ReferenceWarnings = warnings.ToArray(),
                     Kind = "unresolved"
                 };
-                ResolveSource(doc.PathName, record);
-                if (record.Loaded && !record.Nested && record.Kind == "ifc")
-                    record.Controls = RevitElements.Sample(loaded, transform, false);
+                record.OriginalKind = IfcLinkSources.Classify(record);
+                if (record.Loaded && !record.Nested)
+                    record.Controls = RevitElements.Sample(loaded, transform, record.OriginalKind == "native-rvt");
+                IfcLinkSources.Resolve(doc.PathName, record);
+                if (record.Loaded && !record.Nested && record.Kind != "ifc" && !record.SourceCandidateNeedsReview)
+                {
+                    var remembered = SourceMappings.Read(package, record);
+                    if (remembered != null)
+                        IfcLinkSources.Assign(doc.PathName, record, remembered, "Remembered manual source", true);
+                }
                 result.Add(record);
+                package.Links = result;
+                package.WriteManifest();
             }
             return result.OrderBy(x => x.InstanceName).ThenBy(x => x.InstanceUniqueId).ToList();
         }
 
+        internal static string[] ReferenceHints(RevitLinkType type, Document loaded, List<string> warnings)
+        {
+            var hints = new List<string>();
+            if (type != null)
+            {
+                try
+                {
+                    foreach (var reference in type.GetExternalResourceReferences().Values)
+                    {
+                        hints.Add(reference.InSessionPath);
+                        foreach (var value in reference.GetReferenceInformation().Values)
+                            if (IfcLinkSources.IsIfc(value) || IfcLinkSources.IsCache(value)) hints.Add(value);
+                    }
+                }
+                catch (Exception ex) { warnings.Add("Resource reference: " + ex.Message); }
+                try
+                {
+                    if (type.IsExternalFileReference())
+                    {
+                        var file = type.GetExternalFileReference();
+                        hints.Add(ModelPathUtils.ConvertModelPathToUserVisiblePath(file.GetAbsolutePath()));
+                        hints.Add(ModelPathUtils.ConvertModelPathToUserVisiblePath(file.GetPath()));
+                    }
+                }
+                catch (Exception ex) { warnings.Add("File reference: " + ex.Message); }
+            }
+            if (loaded != null) hints.Add(loaded.PathName);
+            return hints.Where(h => !string.IsNullOrWhiteSpace(h)).Distinct().ToArray();
+        }
+
         private static double Mm(double feet) { return UnitUtils.ConvertFromInternalUnits(feet, UnitTypeId.Millimeters); }
         private static double[] Vector(XYZ xyz) { return new[] { xyz.X, xyz.Y, xyz.Z }; }
-        private static bool IsIfc(string path)
-        {
-            return !string.IsNullOrWhiteSpace(path) &&
-                (path.EndsWith(".ifc", StringComparison.OrdinalIgnoreCase) ||
-                 path.EndsWith(".ifczip", StringComparison.OrdinalIgnoreCase));
-        }
-        private static bool IsIfcCache(string path)
-        {
-            return !string.IsNullOrWhiteSpace(path) &&
-                (path.EndsWith(".ifc.rvt", StringComparison.OrdinalIgnoreCase) ||
-                 path.EndsWith(".ifczip.rvt", StringComparison.OrdinalIgnoreCase));
-        }
-        private static string LocalPath(string host, string path)
-        {
-            try
-            {
-                if (string.IsNullOrWhiteSpace(path)) return null;
-                // Do not turn cloud/server display paths into guessed local filenames.
-                if (path.Contains("://")) return null;
-                if (!Path.IsPathRooted(path))
-                {
-                    if (string.IsNullOrWhiteSpace(host) || host.Contains("://") || !Path.IsPathRooted(host))
-                        return null;
-                    path = Path.Combine(Path.GetDirectoryName(host), path);
-                }
-                var full = Path.GetFullPath(path);
-                return File.Exists(full) ? full : null;
-            }
-            catch (ArgumentException) { return null; }
-            catch (NotSupportedException) { return null; }
-            catch (IOException) { return null; }
-            catch (UnauthorizedAccessException) { return null; }
-        }
-
-        private static void ResolveSource(string host, LinkRecord link)
-        {
-            var hints = link.PathHints;
-            var explicitPaths = hints.Where(IsIfc).Select(h => LocalPath(host, h))
-                .Where(h => h != null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            // The cache name is deliberately not accepted as proof of the original IFC source.
-            // If Revit only exposes a cache, retain the path hint for manual diagnosis.
-            if (explicitPaths.Length == 1)
-            {
-                link.Kind = "ifc";
-                link.SourcePath = explicitPaths[0];
-                link.SourceResolution = "explicit IFC reference";
-                var info = new FileInfo(link.SourcePath);
-                link.SourceBytes = info.Length;
-                link.SourceLastWriteUtc = info.LastWriteTimeUtc.ToString("o");
-                return;
-            }
-            if (explicitPaths.Length > 1)
-                link.SourceResolution = "ambiguous IFC references";
-            else if (hints.Any(h => IsIfc(h) || IsIfcCache(h)) || IsIfcCache(link.TypeName) || IsIfc(link.TypeName))
-                link.SourceResolution = "IFC source not confirmed or unavailable; do not use generated Revit cache";
-            else if (hints.Any(h => h.EndsWith(".rvt", StringComparison.OrdinalIgnoreCase)))
-            {
-                link.Kind = "native-rvt";
-                link.SourceResolution = "excluded from IFC-only preview";
-            }
-            else link.SourceResolution = "unresolved reference";
-        }
-
     }
 }

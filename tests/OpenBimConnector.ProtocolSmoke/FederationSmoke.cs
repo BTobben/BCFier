@@ -33,6 +33,12 @@ internal static class FederationSmoke
             Check(result.Contains("Host replaced.") && result.Contains("IFC replaced: arch.ifc")
                 && result.Contains("IFC retained: struct.ifc") && result.Contains("Post-check struct.ifc"), "incremental replacement and reread");
             Check(FederationTransfer.Previous(second).HostIfcPath == second.HostIfcPath, "successful session pointer");
+            second.ExportScope = "Coordination view";
+            second.ExportViewUniqueId = "different-view";
+            bool wrongScope = false;
+            try { FederationTransfer.Previous(second); }
+            catch (InvalidOperationException ex) { wrongScope = ex.Message.Contains("scope/view/phase changed"); }
+            Check(wrongScope, "changed export view requires new preview before export");
             Environment.SetEnvironmentVariable("BCFIER_FAKE_MODE", "federation-bad-align");
             var third = Package(root, "third", arch, structure);
             bool rejected = false;

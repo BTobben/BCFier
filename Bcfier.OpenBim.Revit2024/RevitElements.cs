@@ -63,33 +63,28 @@ namespace Bcfier.OpenBim.Revit2024
             {
                 try
                 {
-                    var box = e.get_BoundingBox(view);
-                    if (box == null || !box.Enabled || box.Min.DistanceTo(box.Max) < 0.01) continue;
-                    var ids = Identities(e, native).ToArray();
-                    // Prefer IFC_GUID; two competing identities are not a safe control point.
+                    // For imported IFCs many model elements have no usable original identity.
+                    // Check the cheap retained parameter before invoking bounding-box geometry.
                     var p = e.get_Parameter(BuiltInParameter.IFC_GUID);
                     string preferred = p?.StorageType == StorageType.String ? p.AsString() : null;
-                    string guid = IfcIdentity.Valid(preferred) ? preferred : ids.Length == 1 ? ids[0] : null;
+                    string guid = IfcIdentity.Valid(preferred) ? preferred : null;
+                    if (guid == null)
+                    {
+                        var ids = Identities(e, native).ToArray();
+                        if (ids.Length == 1) guid = ids[0];
+                    }
                     if (guid == null) continue;
+                    var box = e.get_BoundingBox(view);
+                    if (box == null || !box.Enabled || box.Min.DistanceTo(box.Max) < 0.01) continue;
                     var center = placement.OfPoint(box.Transform.OfPoint((box.Min + box.Max) * 0.5));
-                    candidates.Add(new ControlElement { Guid = guid, UniqueId = e.UniqueId, HostCenterMetres = Metres(center) });
+                    bool datum = e is DatumPlane || e is BasePoint || e is InternalOrigin || e is ReferencePoint || e is SpatialElement;
+                    candidates.Add(new ControlElement { Guid = guid, UniqueId = e.UniqueId, HostCenterMetres = Metres(center),
+                        CategoryName = e.Category?.Name, ElementClass = e.GetType().Name, DatumLike = datum });
                 }
                 catch (Autodesk.Revit.Exceptions.ArgumentException) { }
                 catch (Autodesk.Revit.Exceptions.InvalidOperationException) { }
             }
-            // Drop duplicate GUIDs within a model; sample the farthest point from those already chosen.
-            var unique = candidates.GroupBy(c => c.Guid, StringComparer.Ordinal).Where(g => g.Count() == 1)
-                .Select(g => g.First()).OrderBy(c => c.Guid, StringComparer.Ordinal).ToList();
-            var selected = new List<ControlElement>();
-            if (unique.Count == 0) return selected;
-            selected.Add(unique[0]); unique.RemoveAt(0);
-            while (unique.Count > 0 && selected.Count < 14)
-            {
-                var next = unique.OrderByDescending(c => selected.Min(s =>
-                    RigidPlacement.Distance(c.HostCenterMetres, s.HostCenterMetres))).First();
-                selected.Add(next); unique.Remove(next);
-            }
-            return selected;
+            return ControlSampler.Select(candidates);
         }
     }
 }

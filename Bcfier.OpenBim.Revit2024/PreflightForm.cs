@@ -46,7 +46,8 @@ namespace Bcfier.OpenBim.Revit2024
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             Controls.Add(layout);
 
-            layout.Controls.Add(new Label { Text = "Host: " + package.HostTitle + "  |  No IFC export has been started.", Dock = DockStyle.Fill, AutoEllipsis = true }, 0, 0);
+            layout.Controls.Add(new Label { Text = "Host: " + package.HostTitle + "  |  Preflight " +
+                (package.PreflightMilliseconds / 1000d).ToString("F1") + " s  |  No IFC export started.", Dock = DockStyle.Fill, AutoEllipsis = true }, 0, 0);
             views = new FilteredElementCollector(doc).OfClass(typeof(View3D)).Cast<View3D>()
                 .Where(v => !v.IsTemplate && !v.IsPerspective).OrderBy(v => v.Name).ToArray();
             scope.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -161,6 +162,10 @@ namespace Bcfier.OpenBim.Revit2024
             details.Text = link == null ? "Choose a model above for source details. Original IFCs are reused. Loaded native RVTs are exported separately if a verified cache is unavailable." :
                 "Source resolution: " + link.SourceResolution +
                 "\r\nSource: " + (link.SourcePath ?? "(unresolved)") +
+                "\r\nTiming: Revit sampling " + (link.SampleMilliseconds / 1000d).ToString("F1") +
+                    " s; source check " + (link.SourceCheckMilliseconds / 1000d).ToString("F1") +
+                    " s; total " + (link.LinkPreflightMilliseconds / 1000d).ToString("F1") + " s" +
+                    (link.SourceScanMemoized ? " (preliminary scan memo)" : "") +
                 "\r\nFile bytes / UTC modification: " + link.SourceBytes + " / " + link.SourceLastWriteUtc +
                 (link.OriginalKind != "native-rvt" ? "" :
                     "\r\nNative loaded revision: " + link.NativeRevision + " | Phase: " + link.NativeExportPhase +
@@ -169,7 +174,12 @@ namespace Bcfier.OpenBim.Revit2024
                 "\r\nSHA-256: " + link.Sha256 +
                 (link.MissingSourceControlGuids?.Length > 0
                     ? "\r\nAbsent sampled GUIDs (not used for alignment): " +
-                        string.Join(", ", link.MissingSourceControlGuids) : "") +
+                        string.Join("\r\n", link.MissingSourceControlGuids.Select(g =>
+                    {
+                        var ctrl = (link.Controls ?? new System.Collections.Generic.List<ControlElement>()).FirstOrDefault(c => c.Guid == g);
+                        return g + (ctrl == null ? "" : " — " + ctrl.CategoryName + " / " + ctrl.ElementClass +
+                            " — Revit " + ctrl.UniqueId);
+                    })) : "") +
                 "\r\nReference hints:\r\n" + string.Join("\r\n", link.PathHints ?? new string[0]) +
                 "\r\n" + string.Join("\r\n", link.ReferenceWarnings ?? new string[0]);
         }

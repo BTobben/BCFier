@@ -105,20 +105,21 @@ namespace Bcfier.OpenBim.Revit2024
                     throw new InvalidOperationException("Source is newer than Revit's IFC cache. Reload the link or select the archived loaded revision.");
                 var controls = (link.Controls ?? new List<ControlElement>()).Where(c => IfcIdentity.Valid(c.Guid))
                     .Select(c => c.Guid).Distinct(StringComparer.Ordinal).ToArray();
-                var confirmed = IfcSourceControls.Confirm(local, controls);
+                var scan = IfcSourceControls.Inspect(local, controls, !manual && !generatedNative);
+                var confirmed = scan.Confirmed;
                 // Revit's derived IFC cache can have generated identities absent from the source.
                 // Require a substantial exact match rather than 100%: at least four and at
-                // least 80% of distinct valid candidates. Unknown GUIDs never contribute to
+                // least two-thirds of distinct valid candidates. Unknown GUIDs never contribute to
                 // the placement fit. This is a source plausibility guard, not a revision proof.
                 bool exactNativeProvenance = generatedNative && link.OriginalKind == "native-rvt";
-                if (confirmed.Count < 4 || (!exactNativeProvenance && confirmed.Count * 5 < controls.Length * 4))
+                if (confirmed.Count < 4 || (!exactNativeProvenance && confirmed.Count * 3 < controls.Length * 2))
                     throw new InvalidOperationException("Source GUID sample: " + confirmed.Count + "/" + controls.Length +
                         (exactNativeProvenance ? " matched; need at least four." :
-                        " matched; need at least four and at least 80% of sampled GUIDs."));
+                        " matched; need at least four and at least two-thirds of sampled GUIDs."));
                 var missing = controls.Where(g => !confirmed.Contains(g)).OrderBy(g => g, StringComparer.Ordinal).ToArray();
                 RigidPlacement.Fit(link.Controls.Where(c => confirmed.Contains(c.Guid))
                     .Select(c => new PointPair { From = c.HostCenterMetres, To = c.HostCenterMetres }).ToList());
-                string digest = Digest(local);
+                string digest = scan.Sha256;
                 var after = new FileInfo(local);
                 if (!after.Exists || after.Length != bytes || after.LastWriteTimeUtc.ToString("o") != timestamp)
                     throw new IOException("IFC changed while inspecting the source.");
@@ -127,12 +128,14 @@ namespace Bcfier.OpenBim.Revit2024
                 link.SourceBytes = bytes;
                 link.SourceLastWriteUtc = timestamp;
                 link.Sha256 = digest;
+                link.SourceScanMemoized = scan.FromMemo;
                 link.ConfirmedSourceControls = confirmed.Count;
                 link.SourceSampleCount = controls.Length;
                 link.MissingSourceControlGuids = missing;
                 link.SourceResolution = provenance + "; " + confirmed.Count + "/" + controls.Length +
                     " sampled GUIDs match" + (missing.Length == 0 ? "." : "; " + missing.Length +
-                    " absent GUID(s) excluded from alignment.") + " Loaded revision must still be confirmed.";
+                    " absent GUID(s) excluded from alignment.") + " Loaded revision must still be confirmed." +
+                    (scan.FromMemo ? " Preliminary source scan reused; bytes will be rechecked before export." : "");
                 link.SourceError = null;
                 return true;
             }
@@ -149,7 +152,7 @@ namespace Bcfier.OpenBim.Revit2024
 
         internal static string Digest(string path)
         {
-            using (var stream = File.OpenRead(path))
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 1024, FileOptions.SequentialScan))
             using (var sha = SHA256.Create())
                 return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
         }

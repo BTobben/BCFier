@@ -10,9 +10,7 @@ namespace Bcfier.OpenBim.Revit2024
     {
         private static string Digest(string path)
         {
-            using (var stream = File.OpenRead(path))
-            using (var sha = SHA256.Create())
-                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+            return IfcLinkSources.Digest(path);
         }
 
         private static string LastPath(CoordinationPackage package)
@@ -59,23 +57,20 @@ namespace Bcfier.OpenBim.Revit2024
         internal static string Run(string executable, CoordinationPackage package, bool update)
         {
             package.VerifySources();
-            package.HostSha256 = Digest(package.HostIfcPath);
-            foreach (var link in Active(package))
-            {
-                var digest = Digest(link.SourcePath);
-                if (!string.IsNullOrEmpty(link.Sha256) && link.Sha256 != digest)
-                    throw new IOException("IFC content changed after preflight: " + Path.GetFileName(link.SourcePath));
-                link.Sha256 = digest;
-            }
-            package.VerifySources();
-            package.WriteManifest();
             var report = new List<string>();
-            // Only confirmed source identities may contribute to alignment. Preserve the
-            // preflight sample and verify that the exact accepted set is still present.
-            package.HostControls = Confirm(package.HostIfcPath, package.HostControls, report);
+            // Fresh scan + hash from one stream per plain IFC. Never trust the preflight memo here.
+            var hostScan = IfcSourceControls.Inspect(package.HostIfcPath,
+                (package.HostControls ?? new List<ControlElement>()).Select(c => c.Guid));
+            package.HostSha256 = hostScan.Sha256;
+            package.HostControls = Confirm(package.HostIfcPath, package.HostControls, hostScan.Confirmed, report);
             foreach (var link in Active(package))
             {
-                var matched = Confirm(link.SourcePath, link.Controls, report);
+                var scan = IfcSourceControls.Inspect(link.SourcePath,
+                    (link.Controls ?? new List<ControlElement>()).Select(c => c.Guid));
+                if (!string.IsNullOrEmpty(link.Sha256) && link.Sha256 != scan.Sha256)
+                    throw new IOException("IFC content changed after preflight: " + Path.GetFileName(link.SourcePath));
+                link.Sha256 = scan.Sha256;
+                var matched = Confirm(link.SourcePath, link.Controls, scan.Confirmed, report);
                 if (link.SourceSampleCount > 0)
                 {
                     var expected = new HashSet<string>(link.Controls.Select(c => c.Guid), StringComparer.Ordinal);
@@ -90,6 +85,8 @@ namespace Bcfier.OpenBim.Revit2024
                 }
                 link.Controls = matched;
             }
+            package.VerifySources();
+            package.WriteManifest();
             File.WriteAllLines(Path.Combine(package.DirectoryPath, "alignment-report.txt"), report);
             if (package.HostControls.Count < 4 || Active(package).Any(l => l.Controls.Count < 4))
                 throw new InvalidOperationException("Not enough source-confirmed control GUIDs. See alignment-report.txt; the viewer was not changed.");
@@ -139,10 +136,10 @@ namespace Bcfier.OpenBim.Revit2024
             return string.Join("\n", report);
         }
 
-        private static List<ControlElement> Confirm(string path, IEnumerable<ControlElement> controls, List<string> report)
+        private static List<ControlElement> Confirm(string path, IEnumerable<ControlElement> controls,
+            HashSet<string> confirmed, List<string> report)
         {
             var items = (controls ?? Enumerable.Empty<ControlElement>()).ToList();
-            var confirmed = IfcSourceControls.Confirm(path, items.Select(x => x.Guid));
             report.Add(Path.GetFileName(path) + ": " + confirmed.Count + "/" + items.Count + " controls confirmed in source IFC");
             return items.Where(x => confirmed.Contains(x.Guid)).ToList();
         }

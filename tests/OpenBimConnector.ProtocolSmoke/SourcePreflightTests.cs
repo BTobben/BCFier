@@ -28,7 +28,8 @@ internal static class SourcePreflightTests
                 "cache sibling reused with complete GUID sample and digest");
             var relative = Link(Path.GetFileName(cache));
             IfcLinkSources.Resolve(host, relative);
-            Check(relative.SourcePath == src, "relative cache resolved against saved host directory");
+            Check(relative.SourcePath == src && relative.SourceScanMemoized,
+                "relative cache resolved against saved host directory and repeated preliminary scan reused");
             var direct = Link(cache, src);
             IfcLinkSources.Resolve(host, direct);
             Check(direct.SourcePath == src && direct.SourceResolution.StartsWith("Explicit IFC"), "explicit IFC preferred");
@@ -63,10 +64,21 @@ internal static class SourcePreflightTests
                 partial.Controls.Count == 14, "12/14 cache source accepted; absent identities diagnosed, original sample preserved");
             WriteIfc(partialPath, 1, 11);
             File.SetLastWriteTimeUtc(partialPath, stamp);
+            var meirlo = SampledLink(partialCache, 14);
+            IfcLinkSources.Resolve(host, meirlo);
+            Check(meirlo.Kind == "ifc" && meirlo.ConfirmedSourceControls == 11 &&
+                meirlo.MissingSourceControlGuids.Length == 3,
+                "11/14 Dorpsplein cache source accepted with spread and missing GUID diagnostics");
+            var explicitMierlo = SampledLink(partialPath, 14);
+            IfcLinkSources.Resolve(host, explicitMierlo);
+            Check(explicitMierlo.Kind == "ifc" && explicitMierlo.ConfirmedSourceControls == 11,
+                "11/14 explicit IFC path accepted");
+            WriteIfc(partialPath, 1, 9);
+            File.SetLastWriteTimeUtc(partialPath, stamp);
             var below = SampledLink(partialCache, 14);
             IfcLinkSources.Resolve(host, below);
-            Check(below.Kind == "unresolved" && below.SourceResolution.Contains("11/14"),
-                "11/14 cache source rejected as below 80%");
+            Check(below.Kind == "unresolved" && below.SourceResolution.Contains("9/14"),
+                "9/14 cache source rejected as below two-thirds");
             WriteIfc(partialPath, 1, 12);
             File.SetLastWriteTimeUtc(partialPath, stamp);
             var collinear = SampledLink(partialCache, 14);

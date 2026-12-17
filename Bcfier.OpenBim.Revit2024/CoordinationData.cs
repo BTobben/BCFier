@@ -10,6 +10,9 @@ namespace Bcfier.OpenBim.Revit2024
         public string Guid { get; set; }
         public string UniqueId { get; set; }
         public double[] HostCenterMetres { get; set; }
+        public string CategoryName { get; set; }
+        public string ElementClass { get; set; }
+        public bool DatumLike { get; set; }
     }
 
     // Serialization format is our own diagnostic manifest, not an Open BIM Suite project file.
@@ -32,6 +35,10 @@ namespace Bcfier.OpenBim.Revit2024
         public string CacheLastWriteUtc { get; set; }
         public int ConfirmedSourceControls { get; set; }
         public int SourceSampleCount { get; set; }
+        public long SampleMilliseconds { get; set; }
+        public long SourceCheckMilliseconds { get; set; }
+        public long LinkPreflightMilliseconds { get; set; }
+        public bool SourceScanMemoized { get; set; }
         public string[] MissingSourceControlGuids { get; set; }
         public string SourceError { get; set; }
         public bool SourceCandidateNeedsReview { get; set; }
@@ -71,6 +78,7 @@ namespace Bcfier.OpenBim.Revit2024
         public string ExportViewName { get; set; }
         public bool SourceRevisionsConfirmedByUser { get; set; }
         public string ExportStatus { get; set; }
+        public long PreflightMilliseconds { get; set; }
         public string[] IfcAssemblies { get; set; }
 
         internal void WriteManifest()

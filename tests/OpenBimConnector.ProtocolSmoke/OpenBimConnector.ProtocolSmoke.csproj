@@ -13,6 +13,7 @@
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\IfcLinkSources.cs" Link="IfcLinkSources.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\IfcSourceControls.cs" Link="IfcSourceControls.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\CoordinationData.cs" Link="CoordinationData.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\ControlSampler.cs" Link="ControlSampler.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\FederationTransfer.cs" Link="FederationTransfer.cs" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />

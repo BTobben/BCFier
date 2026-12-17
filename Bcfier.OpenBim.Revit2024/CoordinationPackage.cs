@@ -15,6 +15,7 @@ namespace Bcfier.OpenBim.Revit2024
             if (doc.Application.VersionNumber != "2024")
                 throw new InvalidOperationException("This connector targets Revit 2024 only.");
 
+            var preflightTimer = System.Diagnostics.Stopwatch.StartNew();
             var package = new CoordinationPackage
             {
                 Schema = "bcfier.openbim.coordination-preview/3",
@@ -39,12 +40,14 @@ namespace Bcfier.OpenBim.Revit2024
             try
             {
                 package.Links = Inventory(doc, package);
+                package.PreflightMilliseconds = preflightTimer.ElapsedMilliseconds;
                 package.ExportStatus = "Preflight completed; no export";
                 package.WriteManifest();
                 return package;
             }
             catch (Exception ex)
             {
+                package.PreflightMilliseconds = preflightTimer.ElapsedMilliseconds;
                 package.ExportStatus = "Preflight failed: " + ex.Message;
                 package.WriteManifest();
                 throw new InvalidOperationException(ex.Message + "\nInventory: " + package.DirectoryPath, ex);
@@ -136,6 +139,7 @@ namespace Bcfier.OpenBim.Revit2024
             foreach (var instance in new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance))
                 .Cast<RevitLinkInstance>())
             {
+                var linkTimer = System.Diagnostics.Stopwatch.StartNew();
                 var type = doc.GetElement(instance.GetTypeId()) as RevitLinkType;
                 var loaded = instance.GetLinkDocument();
                 var warnings = new List<string>();
@@ -158,8 +162,11 @@ namespace Bcfier.OpenBim.Revit2024
                     Kind = "unresolved"
                 };
                 record.OriginalKind = IfcLinkSources.Classify(record);
+                var sampleTimer = System.Diagnostics.Stopwatch.StartNew();
                 if (record.Loaded && !record.Nested)
                     record.Controls = RevitElements.Sample(loaded, transform, record.OriginalKind == "native-rvt");
+                record.SampleMilliseconds = sampleTimer.ElapsedMilliseconds;
+                var sourceTimer = System.Diagnostics.Stopwatch.StartNew();
                 IfcLinkSources.Resolve(doc.PathName, record);
                 if (record.OriginalKind == "native-rvt")
                     NativeRvtExport.Plan(doc, loaded, record);
@@ -169,6 +176,8 @@ namespace Bcfier.OpenBim.Revit2024
                     if (remembered != null)
                         IfcLinkSources.Assign(doc.PathName, record, remembered, "Remembered manual source", true);
                 }
+                record.SourceCheckMilliseconds = sourceTimer.ElapsedMilliseconds;
+                record.LinkPreflightMilliseconds = linkTimer.ElapsedMilliseconds;
                 result.Add(record);
                 package.Links = result;
                 package.WriteManifest();

@@ -45,6 +45,7 @@ internal static class SourcePreflightTests
 
             string wrong = Path.Combine(dir, "wrong.ifc");
             WriteIfc(wrong, 9);
+            File.SetLastWriteTimeUtc(wrong, stamp); // isolate GUID mismatch from the timestamp guard
             Check(!IfcLinkSources.Assign(host, stale, wrong, "Manual", true) &&
                 stale.SourceResolution.Contains("GUID sample"), "manual incorrect IFC rejected");
             Check(IfcLinkSources.Assign(host, stale, src, "Manual", true), "manual correct source accepted");

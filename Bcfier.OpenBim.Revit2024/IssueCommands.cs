@@ -137,7 +137,7 @@ namespace Bcfier.OpenBim.Revit2024
                 if (linked == null || type == null || type.IsNestedLink) continue;
                 // Always try retained IFC GUIDs. Only proven native RVT links may also use
                 // Revit export identities; a generated IFC cache has its own unrelated export IDs.
-                var record = new LinkRecord { TypeName = type.Name,
+                var record = new LinkRecord { TypeName = type.Name, NativeDocumentKnown = linked.IsModelInCloud,
                     PathHints = CoordinationPackage.ReferenceHints(type, linked, new List<string>()) };
                 Search(linked, instance, instance.GetTotalTransform(),
                     IfcLinkSources.Classify(record) == "native-rvt", wanted, results);

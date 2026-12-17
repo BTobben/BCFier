@@ -20,6 +20,7 @@ internal static class Program
             Expect(args[0], paths, "partial", "model list differs");
             LogicTests.Run();
             SourcePreflightTests.Run();
+            NativeCacheTests.Run();
             FederationSmoke.Run(args[0]);
             Console.WriteLine("All protocol and logic smoke tests passed.");
             return 0;

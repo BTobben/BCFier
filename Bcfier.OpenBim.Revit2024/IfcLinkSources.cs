@@ -36,9 +36,10 @@ namespace Bcfier.OpenBim.Revit2024
         internal static string Classify(LinkRecord link)
         {
             var hints = link.PathHints ?? new string[0];
-            if (hints.Any(h => IsIfc(h) || IsCache(h)) || IsIfc(link.TypeName) || IsCache(link.TypeName))
+            if (hints.Any(h => IsIfc(h) || IsCache(h) || Ends(h, ".ifcxml") || Ends(h, ".ifcxml.rvt")) ||
+                IsIfc(link.TypeName) || IsCache(link.TypeName) || Ends(link.TypeName, ".ifcxml") || Ends(link.TypeName, ".ifcxml.rvt"))
                 return "linked-ifc";
-            if (hints.Any(h => Ends(h, ".rvt"))) return "native-rvt";
+            if (link.NativeDocumentKnown || hints.Any(h => Ends(h, ".rvt")) || Ends(link.TypeName, ".rvt")) return "native-rvt";
             return "unknown";
         }
 
@@ -85,7 +86,7 @@ namespace Bcfier.OpenBim.Revit2024
                 link.SourceResolution = "Original IFC not accessible; select the loaded source file.";
         }
 
-        internal static bool Assign(string host, LinkRecord link, string path, string provenance, bool manual)
+        internal static bool Assign(string host, LinkRecord link, string path, string provenance, bool manual, bool generatedNative = false)
         {
             var local = LocalPath(host, path);
             // Do not change the previously validated path when a manual selection fails.
@@ -109,9 +110,11 @@ namespace Bcfier.OpenBim.Revit2024
                 // Require a substantial exact match rather than 100%: at least four and at
                 // least 80% of distinct valid candidates. Unknown GUIDs never contribute to
                 // the placement fit. This is a source plausibility guard, not a revision proof.
-                if (confirmed.Count < 4 || confirmed.Count * 5 < controls.Length * 4)
+                bool exactNativeProvenance = generatedNative && link.OriginalKind == "native-rvt";
+                if (confirmed.Count < 4 || (!exactNativeProvenance && confirmed.Count * 5 < controls.Length * 4))
                     throw new InvalidOperationException("Source GUID sample: " + confirmed.Count + "/" + controls.Length +
-                        " matched; need at least four and at least 80% of sampled GUIDs.");
+                        (exactNativeProvenance ? " matched; need at least four." :
+                        " matched; need at least four and at least 80% of sampled GUIDs."));
                 var missing = controls.Where(g => !confirmed.Contains(g)).OrderBy(g => g, StringComparer.Ordinal).ToArray();
                 RigidPlacement.Fit(link.Controls.Where(c => confirmed.Contains(c.Guid))
                     .Select(c => new PointPair { From = c.HostCenterMetres, To = c.HostCenterMetres }).ToList());

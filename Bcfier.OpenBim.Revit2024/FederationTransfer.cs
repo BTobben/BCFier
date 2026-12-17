@@ -25,7 +25,7 @@ namespace Bcfier.OpenBim.Revit2024
             }
         }
 
-        internal static CoordinationPackage Previous(CoordinationPackage package, bool checkScope = true)
+        internal static CoordinationPackage Previous(CoordinationPackage package, bool checkScope = true, bool allowPlannedNative = false)
         {
             if (string.IsNullOrWhiteSpace(package.HostDocumentPath))
                 throw new InvalidOperationException("Save the project before incremental updates.");
@@ -40,7 +40,8 @@ namespace Bcfier.OpenBim.Revit2024
                 previous.HostActiveViewPhaseId != package.HostActiveViewPhaseId))
                 throw new InvalidOperationException("Host export scope/view/phase changed. Send a new full preview.");
             var a = Active(previous).Select(x => x.InstanceUniqueId).OrderBy(x => x).ToArray();
-            var b = Active(package).Select(x => x.InstanceUniqueId).OrderBy(x => x).ToArray();
+            var b = package.Links.Where(x => x.Loaded && !x.Nested &&
+                (x.Kind == "ifc" || (allowPlannedNative && x.Kind == "native-rvt-export"))).Select(x => x.InstanceUniqueId).OrderBy(x => x).ToArray();
             if (!a.SequenceEqual(b)) throw new InvalidOperationException("The loaded IFC instances changed. Send a new full preview.");
             // A rename that collides with another current filename would make sequential replace ambiguous.
             foreach (var link in Active(package))

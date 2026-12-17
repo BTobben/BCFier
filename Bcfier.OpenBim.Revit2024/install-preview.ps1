@@ -12,7 +12,7 @@ $expected = (Get-Content -LiteralPath $checksum -Raw).Trim()
 if ($expected -notmatch '^[0-9A-Fa-f]{64}$' -or (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -ne $expected) {
     throw 'Preview DLL checksum does not match; download the original artifact again.'
 }
-foreach ($name in @('RevitAPI.dll', 'RevitAPIUI.dll')) {
+foreach ($name in @('RevitAPI.dll', 'RevitAPIUI.dll', 'RevitAPIIFC.dll')) {
     if (-not (Test-Path -LiteralPath (Join-Path $RevitInstallDir $name) -PathType Leaf)) {
         throw 'Revit 2024 API DLLs not found. Specify -RevitInstallDir.'
     }

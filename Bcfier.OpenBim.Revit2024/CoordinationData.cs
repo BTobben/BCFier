@@ -22,6 +22,12 @@ namespace Bcfier.OpenBim.Revit2024
         public bool Nested { get; set; }
         public string Kind { get; set; }
         public string OriginalKind { get; set; }
+        public bool NativeDocumentKnown { get; set; }
+        public string NativeModelIdentity { get; set; }
+        public string NativeRevision { get; set; }
+        public string NativeCacheKey { get; set; }
+        public string NativeExportPhase { get; set; }
+        public string NativeExportState { get; set; }
         public string CachePath { get; set; }
         public string CacheLastWriteUtc { get; set; }
         public int ConfirmedSourceControls { get; set; }
@@ -79,15 +85,19 @@ namespace Bcfier.OpenBim.Revit2024
                 .Select(l => l.SourcePath)).ToArray();
         }
 
-        public string[] TransferBlockers()
+        public string[] TransferBlockers(bool allowPlannedNative = false)
         {
             var loaded = Links.Where(l => l.Loaded && !l.Nested).ToArray();
-            var errors = loaded.Where(l => l.Kind != "ifc" || string.IsNullOrEmpty(l.SourcePath))
+            var errors = loaded.Where(l => !(allowPlannedNative && l.Kind == "native-rvt-export") &&
+                (l.Kind != "ifc" || string.IsNullOrEmpty(l.SourcePath)))
                 .Select(l => "Unresolved link: " + l.InstanceName + " — " + l.SourceResolution).ToList();
             // Revit can place the same IFC more than once. Sending a source once would lose instances.
             foreach (var duplicate in ModelPaths().Where(p => !string.IsNullOrEmpty(p)).GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
                 .Where(g => g.Count() > 1))
                 errors.Add("Repeated IFC instance or duplicate basename: " + duplicate.Key);
+            foreach (var duplicate in loaded.Where(l => !string.IsNullOrEmpty(l.NativeModelIdentity))
+                .GroupBy(l => l.NativeModelIdentity, StringComparer.Ordinal).Where(g => g.Count() > 1))
+                errors.Add("Repeated native RVT instances are not supported: " + duplicate.First().InstanceName);
             return errors.ToArray();
         }
 
@@ -117,6 +127,7 @@ namespace Bcfier.OpenBim.Revit2024
                 (ExportViewName == null ? "" : " — " + ExportViewName) + "\nLoaded links with resolved IFC sources: "
                 + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "ifc")
                 + "\nUnresolved loaded links: " + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "unresolved")
+                + "\nNative RVT exports planned: " + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "native-rvt-export")
                 + "\nNative RVT still requiring separate IFC: " + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "native-rvt")
                 + "\nExcluded unloaded/nested: " + Links.Count(l => !l.Loaded || l.Nested)
                 + "\nPlacement will be checked against matched IFC geometry after loading; manual validation remains required.";

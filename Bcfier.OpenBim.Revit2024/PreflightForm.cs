@@ -11,7 +11,7 @@ namespace Bcfier.OpenBim.Revit2024
     {
         private readonly Document document;
         private readonly CoordinationPackage package;
-        private readonly bool inspectOnly, diagnostic;
+        private readonly bool inspectOnly, diagnostic, nativeOnly;
         private readonly ComboBox scope = new ComboBox();
         private readonly ListView models = new ListView();
         private readonly TextBox details = new TextBox(), status = new TextBox();
@@ -20,12 +20,13 @@ namespace Bcfier.OpenBim.Revit2024
         private View3D[] views;
         internal View3D SelectedView => scope.SelectedIndex > 0 ? views[scope.SelectedIndex - 1] : null;
 
-        internal PreflightForm(Document doc, CoordinationPackage plan, bool inspect, bool hostDiagnostic, bool update)
+        internal PreflightForm(Document doc, CoordinationPackage plan, bool inspect, bool hostDiagnostic, bool update, bool nativeOnly = false)
         {
             document = doc;
             package = plan;
             inspectOnly = inspect;
             diagnostic = hostDiagnostic;
+            this.nativeOnly = nativeOnly;
             Text = update ? "Open BIM Suite — update preflight" : "Open BIM Suite — model preflight";
             StartPosition = FormStartPosition.CenterScreen;
             Size = new System.Drawing.Size(1080, 660);
@@ -53,12 +54,13 @@ namespace Bcfier.OpenBim.Revit2024
             scope.Items.Add("Full model (host IFC; links excluded from export)");
             foreach (var v in views) scope.Items.Add("Coordination view: " + v.Name);
             scope.SelectedIndex = 0;
+            scope.Enabled = !nativeOnly;
             // Do not infer export scope from the currently active sheet, or silently change the previous update scope.
             if (update)
             {
                 try
                 {
-                    var previous = FederationTransfer.Previous(package, false);
+                    var previous = FederationTransfer.Previous(package, false, true);
                     if (previous.ExportViewUniqueId != null)
                     {
                         int index = Array.FindIndex(views, v => v.UniqueId == previous.ExportViewUniqueId);
@@ -111,7 +113,7 @@ namespace Bcfier.OpenBim.Revit2024
             buttons.Controls.Add(close);
             if (!inspectOnly)
             {
-                proceed.Text = diagnostic ? "Export host for diagnosis" : update ? "Export host and update" : "Export host and send";
+                proceed.Text = nativeOnly ? "Export native RVT links only" : diagnostic ? "Export host for diagnosis" : update ? "Export host and update" : "Export host and send";
                 proceed.AutoSize = true;
                 buttons.Controls.Add(proceed);
             }
@@ -131,11 +133,13 @@ namespace Bcfier.OpenBim.Revit2024
         {
             models.BeginUpdate();
             models.Items.Clear();
-            models.Items.Add(new ListViewItem(new[] { package.HostTitle + " (host)", "Export once", "No link geometry is re-exported" }));
+            models.Items.Add(new ListViewItem(new[] { package.HostTitle + " (host)", nativeOnly ? "Skip host" : "Export once",
+                nativeOnly ? "Native RVT links only" : "No link geometry is re-exported" }));
             foreach (var link in package.Links)
             {
                 string action = !link.Loaded || link.Nested ? "Skip — unloaded/nested" :
-                    link.Kind == "ifc" ? link.OriginalKind == "native-rvt" ? "Reuse separate RVT IFC" : "Reuse original IFC" :
+                    link.Kind == "ifc" ? link.OriginalKind == "native-rvt" ? "Reuse native RVT IFC" : "Reuse original IFC" :
+                    link.Kind == "native-rvt-export" ? "Export loaded RVT" :
                     link.Kind == "native-rvt" ? "Separate RVT IFC needed" : "Resolve IFC source";
                 if (link.Kind == "ifc" && link.SourceSampleCount > 0)
                     action += " (" + link.ConfirmedSourceControls + "/" + link.SourceSampleCount + ")";
@@ -154,10 +158,13 @@ namespace Bcfier.OpenBim.Revit2024
         {
             var link = SelectedLink;
             choose.Enabled = link != null && link.Loaded && !link.Nested;
-            details.Text = link == null ? "Choose a model above for source details. The current Revit model is the only model exported automatically." :
+            details.Text = link == null ? "Choose a model above for source details. Original IFCs are reused. Loaded native RVTs are exported separately if a verified cache is unavailable." :
                 "Source resolution: " + link.SourceResolution +
                 "\r\nSource: " + (link.SourcePath ?? "(unresolved)") +
                 "\r\nFile bytes / UTC modification: " + link.SourceBytes + " / " + link.SourceLastWriteUtc +
+                (link.OriginalKind != "native-rvt" ? "" :
+                    "\r\nNative loaded revision: " + link.NativeRevision + " | Phase: " + link.NativeExportPhase +
+                    "\r\nNative export state: " + link.NativeExportState) +
                 "\r\nCache: " + (link.CachePath ?? "(not exposed)") + " | " + link.CacheLastWriteUtc +
                 "\r\nSHA-256: " + link.Sha256 +
                 (link.MissingSourceControlGuids?.Length > 0
@@ -185,6 +192,7 @@ namespace Bcfier.OpenBim.Revit2024
                 try { SourceMappings.Save(package, link); }
                 catch (IOException ex) { MessageBox.Show(this, "Source accepted for this run, but could not save the hint: " + ex.Message); }
                 catch (UnauthorizedAccessException ex) { MessageBox.Show(this, "Source accepted for this run, but could not save the hint: " + ex.Message); }
+                if (link.OriginalKind == "native-rvt") link.NativeExportState = "User-selected separate IFC";
                 revision.Checked = false;
                 package.WriteManifest();
                 RefreshRows(link);
@@ -193,27 +201,29 @@ namespace Bcfier.OpenBim.Revit2024
 
         private void RefreshStatus()
         {
-            var blockers = package.TransferBlockers();
+            var blockers = package.TransferBlockers(true);
             bool temporary = SelectedView != null && SelectedView.IsTemporaryHideIsolateActive();
             bool needsRevision = package.Links.Any(l => l.Loaded && !l.Nested);
             int partial = package.Links.Count(l => l.Kind == "ifc" && l.MissingSourceControlGuids?.Length > 0);
             status.Text = (partial == 0 ? "" : partial + " source(s) have partial GUID matches; absent GUIDs are excluded from alignment. ") +
                 (blockers.Length == 0 ? "Source paths ready. " : string.Join("\r\n", blockers) + "\r\n") +
-                (SelectedView == null ? "Full-model host export." : "Filtered host only; links remain complete. Hidden host geometry may be missing from clash results.") +
+                (nativeOnly ? "" : SelectedView == null ? "Full-model host export." : "Filtered host only; links remain complete. Hidden host geometry may be missing from clash results.") +
                 (temporary ? " Disable temporary hide/isolate; permanently hide elements instead." : "") +
-                (diagnostic ? " Diagnostic export is not a complete federation; nothing is sent." : "");
-            proceed.Enabled = !temporary && (diagnostic || (blockers.Length == 0 && (!needsRevision || revision.Checked)));
+                (nativeOnly ? " Only pending native RVT links will be exported. No host export." :
+                    diagnostic ? " Diagnostic export is not a complete federation; nothing is sent." : "");
+            proceed.Enabled = nativeOnly ? package.Links.Any(l => l.Kind == "native-rvt-export") :
+                !temporary && (diagnostic || (blockers.Length == 0 && (!needsRevision || revision.Checked)));
         }
 
         private void Accept()
         {
             try
             {
-                if (!diagnostic && package.TransferBlockers().Length != 0)
+                if (!diagnostic && package.TransferBlockers(true).Length != 0)
                     throw new InvalidOperationException("Resolve all loaded direct link sources before transferring.");
                 if (!diagnostic && package.Links.Any(l => l.Loaded && !l.Nested) && !revision.Checked)
                     throw new InvalidOperationException("Verify the loaded link revisions first.");
-                package.SetScope(document, SelectedView);
+                if (!nativeOnly) package.SetScope(document, SelectedView);
                 package.SourceRevisionsConfirmedByUser = revision.Checked;
                 package.WriteManifest();
                 DialogResult = DialogResult.OK;

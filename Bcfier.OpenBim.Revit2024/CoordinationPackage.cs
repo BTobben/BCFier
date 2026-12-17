@@ -147,6 +147,7 @@ namespace Bcfier.OpenBim.Revit2024
                     InstanceName = instance.Name,
                     TypeName = type?.Name,
                     Loaded = loaded != null,
+                    NativeDocumentKnown = loaded != null && loaded.IsModelInCloud,
                     Nested = type != null && type.IsNestedLink,
                     OriginMm = new[] { Mm(transform.Origin.X), Mm(transform.Origin.Y), Mm(transform.Origin.Z) },
                     BasisX = Vector(transform.BasisX),
@@ -160,7 +161,9 @@ namespace Bcfier.OpenBim.Revit2024
                 if (record.Loaded && !record.Nested)
                     record.Controls = RevitElements.Sample(loaded, transform, record.OriginalKind == "native-rvt");
                 IfcLinkSources.Resolve(doc.PathName, record);
-                if (record.Loaded && !record.Nested && record.Kind != "ifc" && !record.SourceCandidateNeedsReview)
+                if (record.OriginalKind == "native-rvt")
+                    NativeRvtExport.Plan(doc, loaded, record);
+                if (record.Loaded && !record.Nested && record.Kind != "ifc" && record.Kind != "native-rvt-export" && !record.SourceCandidateNeedsReview)
                 {
                     var remembered = SourceMappings.Read(package, record);
                     if (remembered != null)
@@ -199,7 +202,18 @@ namespace Bcfier.OpenBim.Revit2024
                 }
                 catch (Exception ex) { warnings.Add("File reference: " + ex.Message); }
             }
-            if (loaded != null) hints.Add(loaded.PathName);
+            if (loaded != null)
+            {
+                hints.Add(loaded.PathName);
+                try
+                {
+                    // Autodesk's own IFC exporter reads this provenance parameter on linked caches.
+                    var original = loaded.ProjectInformation?.LookupParameter("Original IFC File Name");
+                    if (original != null && original.StorageType == StorageType.String)
+                        hints.Add(original.AsString());
+                }
+                catch (Exception ex) { warnings.Add("Original IFC file reference: " + ex.Message); }
+            }
             return hints.Where(h => !string.IsNullOrWhiteSpace(h)).Distinct().ToArray();
         }
 

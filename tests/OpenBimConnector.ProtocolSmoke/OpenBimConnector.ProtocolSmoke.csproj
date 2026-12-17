@@ -9,6 +9,7 @@
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\Json.cs" Link="Json.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\RigidPlacement.cs" Link="RigidPlacement.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\BcfArchive.cs" Link="BcfArchive.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\NativeIfcCache.cs" Link="NativeIfcCache.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\IfcLinkSources.cs" Link="IfcLinkSources.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\IfcSourceControls.cs" Link="IfcSourceControls.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\CoordinationData.cs" Link="CoordinationData.cs" />

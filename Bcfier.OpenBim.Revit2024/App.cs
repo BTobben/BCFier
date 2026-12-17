@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -16,6 +17,8 @@ namespace Bcfier.OpenBim.Revit2024
             var panel = app.CreateRibbonPanel("Open BIM Suite");
             Add(panel, "Preflight", "Model\npreflight", typeof(PreflightCommand),
                 "Inspect link sources and revisions without starting IFC export or changing the viewer.");
+            Add(panel, "PrepareNativeLinks", "Prepare\nRVT links", typeof(PrepareNativeCommand),
+                "Export only the loaded native RVT links separately; do not export the host or modify Suite.");
             Add(panel, "PreparePackage", "Prepare\npackage", typeof(PrepareCommand),
                 "Inspect sources and export the host for diagnosis, without opening the viewer.");
             Add(panel, "SendPreview", "Send\npreview", typeof(SendCommand),
@@ -127,6 +130,34 @@ namespace Bcfier.OpenBim.Revit2024
         }
     }
 
+    [Transaction(TransactionMode.Manual)]
+    public sealed class PrepareNativeCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
+        {
+            if (!OperationGate.TryEnter()) return Result.Cancelled;
+            try
+            {
+                var document = data.Application.ActiveUIDocument?.Document;
+                var package = CoordinationPackage.Inspect(document);
+                using (var form = new PreflightForm(document, package, false, true, false, true))
+                {
+                    if (form.ShowDialog() != DialogResult.OK) return Result.Cancelled;
+                }
+                // Refuse ambiguous repeated instances before any native export. Other unresolved
+                // original IFC sources need not be resolved for a diagnostic native-only export.
+                if (package.TransferBlockers(true).Any(b => b.StartsWith("Repeated native RVT")))
+                    throw new InvalidOperationException("Repeated native RVT instances not supported.");
+                NativeRvtExport.Execute(document, package);
+                TaskDialog.Show("Open BIM Suite", "Native RVT link export finished. No host export or viewer operation.\n" +
+                    package.DirectoryPath);
+                return Result.Succeeded;
+            }
+            catch (Exception ex) { message = ex.Message; return Result.Failed; }
+            finally { OperationGate.Exit(); }
+        }
+    }
+
     internal static class OperationGate
     {
         private static int active;
@@ -160,10 +191,10 @@ namespace Bcfier.OpenBim.Revit2024
                     if (form.ShowDialog() != DialogResult.OK) return Result.Cancelled;
                     view = form.SelectedView;
                 }
-                var blockers = package.TransferBlockers();
+                var blockers = package.TransferBlockers(true);
                 if (blockers.Length != 0)
                     throw new InvalidOperationException("Preview blocked before export:\n" + string.Join("\n", blockers));
-                if (update) FederationTransfer.Previous(package);
+                if (update) FederationTransfer.Previous(package, true, true);
                 var executable = LocalSettings.Read();
                 if (!File.Exists(executable)) executable = LocalSettings.Choose();
                 if (executable == null) return Result.Cancelled;
@@ -183,6 +214,13 @@ namespace Bcfier.OpenBim.Revit2024
 
                 // Verify all source bytes before paying the cost of the host export.
                 package.VerifyLinkSources(true);
+                // Each pending native link exports under Autodesk's linked-document scope before
+                // the potentially expensive host export; no IFC link is re-exported.
+                NativeRvtExport.Execute(document, package);
+                blockers = package.TransferBlockers();
+                if (blockers.Length != 0)
+                    throw new InvalidOperationException("Transfer blocked after native link export:\n" + string.Join("\n", blockers));
+                if (update) FederationTransfer.Previous(package);
                 package.ExportHost(document, view, true);
                 package.VerifyLinkSources(false);
                 // Only plain DTOs, file IO and MCP run on the worker. No Revit API off the command thread.

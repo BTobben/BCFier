@@ -69,9 +69,26 @@ namespace Bcfier.OpenBim.Revit2024
             package.VerifySources();
             package.WriteManifest();
             var report = new List<string>();
-            // Require every control to exist as a root identity in its own exact source IFC.
+            // Only confirmed source identities may contribute to alignment. Preserve the
+            // preflight sample and verify that the exact accepted set is still present.
             package.HostControls = Confirm(package.HostIfcPath, package.HostControls, report);
-            foreach (var link in Active(package)) link.Controls = Confirm(link.SourcePath, link.Controls, report);
+            foreach (var link in Active(package))
+            {
+                var matched = Confirm(link.SourcePath, link.Controls, report);
+                if (link.SourceSampleCount > 0)
+                {
+                    var expected = new HashSet<string>(link.Controls.Select(c => c.Guid), StringComparer.Ordinal);
+                    expected.ExceptWith(link.MissingSourceControlGuids ?? new string[0]);
+                    if (matched.Count != link.ConfirmedSourceControls ||
+                        !expected.SetEquals(matched.Select(c => c.Guid)))
+                    {
+                        File.WriteAllLines(Path.Combine(package.DirectoryPath, "alignment-report.txt"), report);
+                        throw new InvalidOperationException("Source-confirmed GUID set changed since preflight: " +
+                            Path.GetFileName(link.SourcePath) + ". The viewer was not changed.");
+                    }
+                }
+                link.Controls = matched;
+            }
             File.WriteAllLines(Path.Combine(package.DirectoryPath, "alignment-report.txt"), report);
             if (package.HostControls.Count < 4 || Active(package).Any(l => l.Controls.Count < 4))
                 throw new InvalidOperationException("Not enough source-confirmed control GUIDs. See alignment-report.txt; the viewer was not changed.");

@@ -105,11 +105,14 @@ namespace Bcfier.OpenBim.Revit2024
                 var controls = (link.Controls ?? new List<ControlElement>()).Where(c => IfcIdentity.Valid(c.Guid))
                     .Select(c => c.Guid).Distinct(StringComparer.Ordinal).ToArray();
                 var confirmed = IfcSourceControls.Confirm(local, controls);
-                // Even an explicit path can refer to an out-of-date/incorrect IFC. Require the complete
-                // sample, not just a filename or four arbitrary common objects.
-                if (controls.Length < 4 || confirmed.Count != controls.Length)
+                // Revit's derived IFC cache can have generated identities absent from the source.
+                // Require a substantial exact match rather than 100%: at least four and at
+                // least 80% of distinct valid candidates. Unknown GUIDs never contribute to
+                // the placement fit. This is a source plausibility guard, not a revision proof.
+                if (confirmed.Count < 4 || confirmed.Count * 5 < controls.Length * 4)
                     throw new InvalidOperationException("Source GUID sample: " + confirmed.Count + "/" + controls.Length +
-                        " matched; need at least four and no missing sampled GUIDs.");
+                        " matched; need at least four and at least 80% of sampled GUIDs.");
+                var missing = controls.Where(g => !confirmed.Contains(g)).OrderBy(g => g, StringComparer.Ordinal).ToArray();
                 RigidPlacement.Fit(link.Controls.Where(c => confirmed.Contains(c.Guid))
                     .Select(c => new PointPair { From = c.HostCenterMetres, To = c.HostCenterMetres }).ToList());
                 string digest = Digest(local);
@@ -122,8 +125,11 @@ namespace Bcfier.OpenBim.Revit2024
                 link.SourceLastWriteUtc = timestamp;
                 link.Sha256 = digest;
                 link.ConfirmedSourceControls = confirmed.Count;
+                link.SourceSampleCount = controls.Length;
+                link.MissingSourceControlGuids = missing;
                 link.SourceResolution = provenance + "; " + confirmed.Count + "/" + controls.Length +
-                    " sampled GUIDs match. Loaded revision must still be confirmed.";
+                    " sampled GUIDs match" + (missing.Length == 0 ? "." : "; " + missing.Length +
+                    " absent GUID(s) excluded from alignment.") + " Loaded revision must still be confirmed.";
                 link.SourceError = null;
                 return true;
             }

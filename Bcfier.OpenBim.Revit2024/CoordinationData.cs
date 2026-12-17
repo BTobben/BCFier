@@ -25,6 +25,8 @@ namespace Bcfier.OpenBim.Revit2024
         public string CachePath { get; set; }
         public string CacheLastWriteUtc { get; set; }
         public int ConfirmedSourceControls { get; set; }
+        public int SourceSampleCount { get; set; }
+        public string[] MissingSourceControlGuids { get; set; }
         public string SourceError { get; set; }
         public bool SourceCandidateNeedsReview { get; set; }
         public string SourcePath { get; set; }

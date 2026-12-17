@@ -24,7 +24,23 @@ internal static class FederationSmoke
             string arch = Path.Combine(root, "arch.ifc"), structure = Path.Combine(root, "struct.ifc");
             WriteIfc(arch, 5); WriteIfc(structure, 9);
             var first = Package(root, "first", arch, structure);
+            // Simulate a generated cache identity absent from the source with four real controls.
+            first.Links[0].Controls.Add(new ControlElement { Guid = (99).ToString("D22"),
+                HostCenterMetres = new[] { 9000d, 500d, 200d } });
+            first.Links[0].SourceSampleCount = 5;
+            first.Links[0].ConfirmedSourceControls = 4;
+            first.Links[0].MissingSourceControlGuids = new[] { (99).ToString("D22") };
             string result = FederationTransfer.Run(exe, first, false);
+            Check(first.Links[0].Controls.Count == 4 && first.Links[0].Controls.All(c => c.Guid != (99).ToString("D22")),
+                "only accepted source GUIDs reach federation placement");
+            var mismatched = Package(root, "mismatched", arch, structure);
+            mismatched.Links[0].SourceSampleCount = 4;
+            mismatched.Links[0].ConfirmedSourceControls = 4;
+            mismatched.Links[0].MissingSourceControlGuids = new[] { (5).ToString("D22") };
+            bool wrongSet = false;
+            try { FederationTransfer.Run(exe, mismatched, false); }
+            catch (InvalidOperationException ex) { wrongSet = ex.Message.Contains("GUID set changed since preflight"); }
+            Check(wrongSet, "preflight accepted GUID set must survive source recheck before viewer mutation");
             Check(result.Contains("Placement applied: arch.ifc") && result.Contains("Placement applied: struct.ifc")
                 && result.Contains("Post-check arch.ifc") && result.Contains("Post-check struct.ifc"), "full federation alignment");
             File.AppendAllText(arch, "\n/* changed revision */\n");

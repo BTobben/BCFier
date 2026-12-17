@@ -137,6 +137,8 @@ namespace Bcfier.OpenBim.Revit2024
                 string action = !link.Loaded || link.Nested ? "Skip — unloaded/nested" :
                     link.Kind == "ifc" ? link.OriginalKind == "native-rvt" ? "Reuse separate RVT IFC" : "Reuse original IFC" :
                     link.Kind == "native-rvt" ? "Separate RVT IFC needed" : "Resolve IFC source";
+                if (link.Kind == "ifc" && link.SourceSampleCount > 0)
+                    action += " (" + link.ConfirmedSourceControls + "/" + link.SourceSampleCount + ")";
                 var row = new ListViewItem(new[] { link.InstanceName, action,
                     (link.SourcePath ?? link.SourceResolution ?? "") +
                     (link.SourceLastWriteUtc == null ? "" : " | " + link.SourceLastWriteUtc) }) { Tag = link };
@@ -158,6 +160,9 @@ namespace Bcfier.OpenBim.Revit2024
                 "\r\nFile bytes / UTC modification: " + link.SourceBytes + " / " + link.SourceLastWriteUtc +
                 "\r\nCache: " + (link.CachePath ?? "(not exposed)") + " | " + link.CacheLastWriteUtc +
                 "\r\nSHA-256: " + link.Sha256 +
+                (link.MissingSourceControlGuids?.Length > 0
+                    ? "\r\nAbsent sampled GUIDs (not used for alignment): " +
+                        string.Join(", ", link.MissingSourceControlGuids) : "") +
                 "\r\nReference hints:\r\n" + string.Join("\r\n", link.PathHints ?? new string[0]) +
                 "\r\n" + string.Join("\r\n", link.ReferenceWarnings ?? new string[0]);
         }
@@ -191,7 +196,9 @@ namespace Bcfier.OpenBim.Revit2024
             var blockers = package.TransferBlockers();
             bool temporary = SelectedView != null && SelectedView.IsTemporaryHideIsolateActive();
             bool needsRevision = package.Links.Any(l => l.Loaded && !l.Nested);
-            status.Text = (blockers.Length == 0 ? "Source paths ready. " : string.Join("\r\n", blockers) + "\r\n") +
+            int partial = package.Links.Count(l => l.Kind == "ifc" && l.MissingSourceControlGuids?.Length > 0);
+            status.Text = (partial == 0 ? "" : partial + " source(s) have partial GUID matches; absent GUIDs are excluded from alignment. ") +
+                (blockers.Length == 0 ? "Source paths ready. " : string.Join("\r\n", blockers) + "\r\n") +
                 (SelectedView == null ? "Full-model host export." : "Filtered host only; links remain complete. Hidden host geometry may be missing from clash results.") +
                 (temporary ? " Disable temporary hide/isolate; permanently hide elements instead." : "") +
                 (diagnostic ? " Diagnostic export is not a complete federation; nothing is sent." : "");

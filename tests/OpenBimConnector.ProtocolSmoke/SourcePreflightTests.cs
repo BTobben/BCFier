@@ -50,6 +50,32 @@ internal static class SourcePreflightTests
                 stale.SourceResolution.Contains("GUID sample"), "manual incorrect IFC rejected");
             Check(IfcLinkSources.Assign(host, stale, src, "Manual", true), "manual correct source accepted");
 
+            string partialPath = Path.Combine(dir, "partial.ifc");
+            string partialCache = partialPath + ".RVT";
+            File.WriteAllText(partialCache, "synthetic cache");
+            File.SetLastWriteTimeUtc(partialCache, stamp.AddMinutes(1));
+            WriteIfc(partialPath, 1, 12);
+            File.SetLastWriteTimeUtc(partialPath, stamp);
+            var partial = SampledLink(partialCache, 14);
+            IfcLinkSources.Resolve(host, partial);
+            Check(partial.Kind == "ifc" && partial.ConfirmedSourceControls == 12 && partial.SourceSampleCount == 14 &&
+                partial.MissingSourceControlGuids.SequenceEqual(new[] { (13).ToString("D22"), (14).ToString("D22") }) &&
+                partial.Controls.Count == 14, "12/14 cache source accepted; absent identities diagnosed, original sample preserved");
+            WriteIfc(partialPath, 1, 11);
+            File.SetLastWriteTimeUtc(partialPath, stamp);
+            var below = SampledLink(partialCache, 14);
+            IfcLinkSources.Resolve(host, below);
+            Check(below.Kind == "unresolved" && below.SourceResolution.Contains("11/14"),
+                "11/14 cache source rejected as below 80%");
+            WriteIfc(partialPath, 1, 12);
+            File.SetLastWriteTimeUtc(partialPath, stamp);
+            var collinear = SampledLink(partialCache, 14);
+            foreach (var c in collinear.Controls.Take(12))
+                c.HostCenterMetres = new[] { (double)collinear.Controls.IndexOf(c), 0d, 0d };
+            IfcLinkSources.Resolve(host, collinear);
+            Check(collinear.Kind == "unresolved" && collinear.SourceResolution.Contains("collinear"),
+                "high source match with collinear confirmed points still rejected");
+
             string second = Path.Combine(dir, "duplicate.ifc");
             WriteIfc(second, 1);
             var ambiguous = Link(src, second);
@@ -93,8 +119,19 @@ internal static class SourcePreflightTests
         };
     }
 
-    private static void WriteIfc(string file, int first) =>
-        File.WriteAllLines(file, Enumerable.Range(first, 4).Select(n => "#" + n + "=IFCWALL('" + n.ToString("D22") + "',$,$,$,$,$,$,$);"));
+    private static LinkRecord SampledLink(string path, int count)
+    {
+        var result = Link(path);
+        result.Controls = Enumerable.Range(1, count).Select(i => new ControlElement
+        {
+            Guid = i.ToString("D22"),
+            HostCenterMetres = new[] { (double)(i % 5) * 2, (double)(i / 5) * 3, 0d }
+        }).ToList();
+        return result;
+    }
+
+    private static void WriteIfc(string file, int first, int count = 4) =>
+        File.WriteAllLines(file, Enumerable.Range(first, count).Select(n => "#" + n + "=IFCWALL('" + n.ToString("D22") + "',$,$,$,$,$,$,$);"));
 
     private static void Check(bool success, string name)
     {

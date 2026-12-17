@@ -31,6 +31,8 @@ namespace Bcfier.OpenBim.Revit2024
         public string NativeCacheKey { get; set; }
         public string NativeExportPhase { get; set; }
         public string NativeExportState { get; set; }
+        public bool NativeExcludeCad { get; set; }
+        public int NativeExcludedCadCount { get; set; }
         public string CachePath { get; set; }
         public string CacheLastWriteUtc { get; set; }
         public int ConfirmedSourceControls { get; set; }
@@ -76,6 +78,14 @@ namespace Bcfier.OpenBim.Revit2024
         public string HostActiveViewPhaseId { get; set; }
         public List<LinkRecord> Links { get; set; }
         public string ExportScope { get; set; }
+        public bool ExcludeCad { get; set; } = true;
+        public int HostCandidateCount { get; set; }
+        public int HostCadLinkCount { get; set; }
+        public int HostCadImportCount { get; set; }
+        public long[] HostExcludedCadIds { get; set; }
+        public CandidateCount[] HostCategoryCounts { get; set; }
+        public CandidateCount[] HostWorksetCounts { get; set; }
+        public string HostDirectIdOption { get; set; }
         public string ExportViewUniqueId { get; set; }
         public string ExportViewName { get; set; }
         public bool SourceRevisionsConfirmedByUser { get; set; }
@@ -134,7 +144,10 @@ namespace Bcfier.OpenBim.Revit2024
         public string Summary()
         {
             return "Host: " + HostTitle + "\nExport scope: " + ExportScope +
-                (ExportViewName == null ? "" : " — " + ExportViewName) + "\nLoaded links with resolved IFC sources: "
+                (ExportViewName == null ? "" : " — " + ExportViewName) +
+                "\nHost model candidates: " + HostCandidateCount +
+                "\nProject-level CAD: " + (ExcludeCad ? "Exclude" : "Allow") + " (" + HostCadLinkCount + " links / " + HostCadImportCount + " imports in scope); 2D annotations disabled" +
+                "\nLoaded links with resolved IFC sources: "
                 + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "ifc")
                 + "\nUnresolved loaded links: " + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "unresolved")
                 + "\nNative RVT exports planned: " + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "native-rvt-export")

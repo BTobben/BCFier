@@ -23,6 +23,7 @@ internal static class Program
             NativeCacheTests.Run();
             PreflightPerformanceTests.Run();
             DiagnosticTests.Run();
+            ExportPolicyTests.Run();
             FederationSmoke.Run(args[0]);
             Console.WriteLine("All protocol and logic smoke tests passed.");
             return 0;

@@ -53,8 +53,14 @@ internal static class FederationSmoke
             second.ExportViewUniqueId = "different-view";
             bool wrongScope = false;
             try { FederationTransfer.Previous(second); }
-            catch (InvalidOperationException ex) { wrongScope = ex.Message.Contains("scope/view/phase changed"); }
+            catch (InvalidOperationException ex) { wrongScope = ex.Message.Contains("scope/view/phase or CAD policy changed"); }
             Check(wrongScope, "changed export view requires new preview before export");
+            var changedCad = Package(root, "cad-policy", arch, structure);
+            changedCad.ExcludeCad = !second.ExcludeCad;
+            bool wrongCad = false;
+            try { FederationTransfer.Previous(changedCad); }
+            catch (InvalidOperationException ex) { wrongCad = ex.Message.Contains("CAD policy changed"); }
+            Check(wrongCad, "changed CAD policy requires new preview before export");
             Environment.SetEnvironmentVariable("BCFIER_FAKE_MODE", "federation-bad-align");
             var third = Package(root, "third", arch, structure);
             bool rejected = false;

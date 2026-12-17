@@ -29,11 +29,11 @@ namespace Bcfier.OpenBim.Revit2024
                 DiagnosticPlan.WriteInventory(Path.Combine(folder, "inventory.csv"), inventory);
                 long[] ids;
                 View3D basis;
-                bool selectOnly;
+                bool selectOnly, excludeCad;
                 using (var form = new DiagnosticForm(doc, inventory, ui.Selection.GetElementIds().Select(id => id.Value), folder))
                 {
                     if (form.ShowDialog() != DialogResult.OK) return Result.Cancelled;
-                    ids = form.IncludedIds; basis = form.SelectedView; selectOnly = form.SelectOnly;
+                    ids = form.IncludedIds; basis = form.SelectedView; selectOnly = form.SelectOnly; excludeCad = form.ExcludeCad;
                 }
                 if (selectOnly)
                 {
@@ -41,9 +41,9 @@ namespace Bcfier.OpenBim.Revit2024
                     TaskDialog.Show("Open BIM Suite", ids.Length + " candidate elements selected in Revit.\nInventory: " + folder);
                     return Result.Succeeded;
                 }
-                DiagnosticExport.Run(doc, inventory, ids, basis, folder);
+                string identityResult = DiagnosticExport.Run(doc, inventory, ids, basis, excludeCad, folder);
                 TaskDialog.Show("Open BIM Suite — diagnostics", "Diagnostic export returned successfully. No models sent.\n" +
-                    "This IFC is deliberately filtered; inspect the visibility report before interpreting the result.\n\n" + folder);
+                    "This IFC is deliberately filtered. " + identityResult + "\nInspect the ID and result logs before interpreting the result.\n\n" + folder);
                 return Result.Succeeded;
             }
             catch (Exception ex) { message = ex.Message + (folder == null ? "" : "\nDiagnostics: " + folder); return Result.Failed; }
@@ -54,11 +54,13 @@ namespace Bcfier.OpenBim.Revit2024
     internal static class DiagnosticExport
     {
         // Metadata only: no solid, tessellation or bounding-box queries during inventory.
-        internal static DiagnosticElement[] Inventory(Document doc)
+        internal static DiagnosticElement[] Inventory(Document doc) => Metadata(doc, RevitElements.Physical(doc));
+
+        internal static DiagnosticElement[] Metadata(Document doc, IEnumerable<Element> elements)
         {
             var types = new Dictionary<long, ElementType>();
             var worksets = new Dictionary<int, string>();
-            return RevitElements.Physical(doc).Select(e =>
+            return elements.Select(e =>
             {
                 var id = e.GetTypeId();
                 ElementType type;
@@ -70,123 +72,79 @@ namespace Bcfier.OpenBim.Revit2024
                 return new DiagnosticElement {
                     Id = e.Id.Value, UniqueId = e.UniqueId, Category = e.Category?.Name ?? "(none)",
                     Family = type?.FamilyName ?? e.GetType().Name, Type = type?.Name ?? "(no type)",
-                    Workset = workset, Class = e.GetType().Name
+                    Workset = workset, Class = e.GetType().Name, IsCad = e is ImportInstance
                 };
             }).OrderBy(e => e.Id).ToArray();
         }
 
-        internal static void Run(Document doc, DiagnosticElement[] inventory, long[] included, View3D basis, string folder)
+        internal static string Run(Document doc, DiagnosticElement[] inventory, long[] included, View3D basis, bool excludeCad, string folder)
         {
+            var option = ExportPolicy.IdOption(included);
             var include = new HashSet<long>(included);
+            var available = new HashSet<long>(RevitElements.Physical(doc, basis, excludeCad).Select(e => e.Id.Value));
+            if (!include.IsSubsetOf(available))
+                throw new InvalidOperationException("The selected candidate scope changed or contains hidden/excluded CAD elements. No export started.");
             DiagnosticPlan.WriteInventory(Path.Combine(folder, "requested-included.csv"), inventory.Where(e => include.Contains(e.Id)));
             DiagnosticPlan.WriteInventory(Path.Combine(folder, "requested-excluded.csv"), inventory.Where(e => !include.Contains(e.Id)));
+            DiagnosticPlan.WriteInventory(Path.Combine(folder, "scope-candidates.csv"), inventory.Where(e => available.Contains(e.Id)));
+            File.WriteAllText(Path.Combine(folder, "direct-export-option.txt"), option.Key + "=" + option.Value);
             var result = Path.Combine(folder, "result.txt");
             Action<string> note = line => File.AppendAllText(result, DateTime.UtcNow.ToString("o") + " | " + line + Environment.NewLine);
             note("Host: " + doc.Title + " | " + doc.PathName);
-            note("Requested candidate count: " + included.Length + " / " + inventory.Length + "; base view: " + (basis?.Name ?? "new orthographic coordination view"));
-            note("Diagnostic only; candidate inventory is not IFC exporter traversal order. No Suite transfer or reusable host cache.");
-            string[] assemblies = AppDomain.CurrentDomain.GetAssemblies().Where(a => a.GetName().Name.IndexOf("IFC", StringComparison.OrdinalIgnoreCase) >= 0)
-                .Select(a => a.FullName).ToArray();
-            note("IFC assemblies: " + string.Join(" | ", assemblies));
-            using (var group = new TransactionGroup(doc, "Open BIM Suite - reversible diagnostic view"))
+            note("Requested candidate count: " + included.Length + " / " + available.Count + "; view: " + (basis?.Name ?? "none (direct IDs)"));
+            note("Direct exporter option: " + option.Key + "; CAD policy: " + (excludeCad ? "exclude project-level imports/links" : "allow") + "; 2D annotations disabled.");
+            note("Diagnostic only. Autodesk 2024 exporter consumes explicit IDs; dependent objects/containers may still be exported. No Suite transfer or reusable host cache.");
+            note("IFC assemblies: " + string.Join(" | ", AppDomain.CurrentDomain.GetAssemblies()
+                .Where(a => a.GetName().Name.IndexOf("IFC", StringComparison.OrdinalIgnoreCase) >= 0).Select(a => a.FullName)));
+            try
             {
-                if (group.Start() != TransactionStatus.Started) throw new InvalidOperationException("Cannot start diagnostic transaction group.");
-                try
+                var phaseId = basis == null ? doc.Phases.Cast<Phase>().LastOrDefault()?.Id : basis.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId();
+                note("Starting IFC4 Reference View export; phase ID: " + phaseId?.Value);
+                var filename = "diagnostic.ifc";
+                string target = Path.Combine(folder, filename);
+                using (var options = CoordinationPackage.HostOptions(basis, phaseId?.Value.ToString(CultureInfo.InvariantCulture), included))
+                using (var tx = new Transaction(doc, "Diagnostic IFC export (direct IDs)"))
                 {
-                    View3D view;
-                    using (var tx = new Transaction(doc, "Create filtered diagnostic view"))
+                    if (tx.Start() != TransactionStatus.Started) throw new InvalidOperationException("Cannot start IFC export transaction.");
+                    bool success;
+                    try
                     {
-                        if (tx.Start() != TransactionStatus.Started) throw new InvalidOperationException("Cannot start diagnostic view transaction.");
-                        if (basis != null)
-                        {
-                            if (basis.IsTemporaryHideIsolateActive() || !basis.CanViewBeDuplicated(ViewDuplicateOption.Duplicate))
-                                throw new InvalidOperationException("Choose a duplicable 3D view without temporary hide/isolate.");
-                            view = (View3D)doc.GetElement(basis.Duplicate(ViewDuplicateOption.Duplicate));
-                            // Remove template association but keep the duplicate's current settings.
-                            view.ViewTemplateId = ElementId.InvalidElementId;
-                        }
-                        else
-                        {
-                            var type = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>()
-                                .FirstOrDefault(t => t.ViewFamily == ViewFamily.ThreeDimensional);
-                            if (type == null) throw new InvalidOperationException("No 3D view family type available.");
-                            view = View3D.CreateIsometric(doc, type.Id);
-                            view.ViewTemplateId = ElementId.InvalidElementId;
-                            view.IsSectionBoxActive = false;
-                            view.DetailLevel = ViewDetailLevel.Fine;
-                            view.get_Parameter(BuiltInParameter.VIEW_DISCIPLINE).Set((int)ViewDiscipline.Coordination);
-                            var activePhase = doc.ActiveView?.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId();
-                            var phase = activePhase != null && doc.GetElement(activePhase) is Phase ? activePhase : doc.Phases.Cast<Phase>().LastOrDefault()?.Id;
-                            var phaseParameter = view.get_Parameter(BuiltInParameter.VIEW_PHASE);
-                            if (phase != null && phaseParameter != null && !phaseParameter.IsReadOnly) phaseParameter.Set(phase);
-                        }
-                        view.Name = "BCFier Diagnostic " + Guid.NewGuid().ToString("N").Substring(0, 10);
-                        doc.Regenerate();
-                        var hide = new List<ElementId>();
-                        var cannot = new List<long>();
-                        foreach (var e in inventory.Where(e => !include.Contains(e.Id)))
-                        {
-                            var element = doc.GetElement(new ElementId(e.Id));
-                            if (element == null || element.IsHidden(view)) continue;
-                            if (element.CanBeHidden(view)) hide.Add(element.Id);
-                            else cannot.Add(e.Id);
-                        }
-                        // One bulk hide is intentional: if Revit rejects it, abort rather than silently
-                        // exporting an unfiltered model. Group members may be unhideable or leak.
-                        if (hide.Count != 0) view.HideElements(hide);
-                        doc.Regenerate();
-                        File.WriteAllLines(Path.Combine(folder, "unhideable-ids.txt"), cannot.Select(id => id.ToString(CultureInfo.InvariantCulture)));
-                        if (tx.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Diagnostic view could not be committed.");
+                        using (var progress = ExportProgress.Begin(Path.Combine(folder, "export-progress.log"), "diagnostic host: " + option.Key))
+                        { success = doc.Export(folder, filename, options); progress.Completed(success); }
                     }
-                    var visible = new HashSet<long>(RevitElements.Physical(doc, view).Select(e => e.Id.Value));
-                    var leaked = inventory.Where(e => !include.Contains(e.Id) && visible.Contains(e.Id)).ToArray();
-                    var missing = inventory.Where(e => include.Contains(e.Id) && !visible.Contains(e.Id)).ToArray();
-                    DiagnosticPlan.WriteInventory(Path.Combine(folder, "view-candidates.csv"), inventory.Where(e => visible.Contains(e.Id)));
-                    DiagnosticPlan.WriteInventory(Path.Combine(folder, "excluded-but-view-candidates.csv"), leaked);
-                    DiagnosticPlan.WriteInventory(Path.Combine(folder, "included-but-not-view-candidates.csv"), missing);
-                    note("View candidate count: " + visible.Count + "; requested exclusions still in view candidate collector: " + leaked.Length + "; requested inclusions absent: " + missing.Length);
-                    note("View collector is approximate: occlusion, phase, worksets, dependencies and exporter rules may change actual IFC contents.");
-                    if (!included.Any(visible.Contains)) throw new InvalidOperationException("None of the requested elements are candidates in the diagnostic view. Try a different base view/phase.");
-                    if (leaked.Length != 0 || missing.Length != 0)
+                    finally
                     {
-                        var confirm = new TaskDialog("Open BIM Suite — diagnostic visibility") {
-                            MainInstruction = leaked.Length + " excluded candidates still reported; " + missing.Length + " included candidates absent.",
-                            MainContent = "Groups, non-hideable elements or view rules may contribute extra geometry. " +
-                                "Review the visibility CSV reports. This cannot prove a strict isolated export. Continue with an approximate diagnostic only?\n" + folder,
-                            CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.Cancel,
-                            DefaultButton = TaskDialogResult.Cancel
-                        };
-                        if (confirm.Show() != TaskDialogResult.Yes) throw new OperationCanceledException("Diagnostic cancelled because exclusions are not strict.");
+                        if (tx.RollBack() != TransactionStatus.RolledBack) throw new InvalidOperationException("IFC export transaction failed to roll back.");
+                        note("IFC export transaction rolled back; no view created, model saved or synced.");
                     }
-                    var phaseId = view.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId();
-                    note("Starting IFC4 Reference View export; phase ID: " + phaseId?.Value);
-                    var filename = "diagnostic.ifc";
-                    using (var options = CoordinationPackage.HostOptions(view, phaseId?.Value.ToString(CultureInfo.InvariantCulture)))
-                    using (var tx = new Transaction(doc, "Diagnostic IFC export"))
-                    {
-                        if (tx.Start() != TransactionStatus.Started) throw new InvalidOperationException("Cannot start IFC export transaction.");
-                        bool success;
-                        try
-                        {
-                            using (var progress = ExportProgress.Begin(Path.Combine(folder, "export-progress.log"), "diagnostic host"))
-                            { success = doc.Export(folder, filename, options); progress.Completed(success); }
-                        }
-                        finally
-                        {
-                            if (tx.RollBack() != TransactionStatus.RolledBack) throw new InvalidOperationException("IFC export transaction failed to roll back.");
-                        }
-                        if (!success || !File.Exists(Path.Combine(folder, filename)) || new FileInfo(Path.Combine(folder, filename)).Length == 0)
-                            throw new IOException("Revit did not produce the diagnostic IFC.");
-                    }
-                    note("Export completed; output: " + Path.Combine(folder, filename));
+                    if (!success || !File.Exists(target) || new FileInfo(target).Length == 0)
+                        throw new IOException("Revit did not produce the diagnostic IFC.");
                 }
-                catch (Exception ex) { note("FAILED or cancelled: " + ex.Message); throw; }
-                finally
+                // Identify whether the requested objects are actually represented using a bounded
+                // exact GUID sample. A returned IFC alone can be an empty spatial structure.
+                var identityMap = new Dictionary<long, string[]>();
+                foreach (long id in included.Take(100))
                 {
-                    if (group.RollBack() != TransactionStatus.RolledBack) throw new InvalidOperationException("Diagnostic transaction group did not roll back; inspect model before saving.");
-                    note("Diagnostic view and export transactions rolled back. No model save/sync performed.");
+                    var element = doc.GetElement(new ElementId(id));
+                    if (element == null) continue;
+                    try { identityMap[id] = RevitElements.Identities(element, true).ToArray(); }
+                    catch (Autodesk.Revit.Exceptions.ArgumentException) { identityMap[id] = new string[0]; }
+                    catch (Autodesk.Revit.Exceptions.InvalidOperationException) { identityMap[id] = new string[0]; }
                 }
+                var matched = IfcSourceControls.Confirm(target, identityMap.Values.SelectMany(x => x));
+                var confirmedCount = identityMap.Count(kv => kv.Value.Any(matched.Contains));
+                File.WriteAllLines(Path.Combine(folder, "requested-identity-check.txt"),
+                    new[] { "Exact known GUID check for first " + identityMap.Count + " requested IDs. Missing may mean a non-exported element or generated IFC identity. This is not a geometry check." }
+                    .Concat(identityMap.Select(kv => kv.Key + " | " + (kv.Value.Any(matched.Contains) ? "matched" : "not confirmed") + " | " + string.Join(";", kv.Value))));
+                if (excludeCad) ExportCandidates.CheckExcludedCad(doc, target, inventory.Where(e => e.IsCad).Select(e => e.Id),
+                    Path.Combine(folder, "cad-check.txt"));
+                string conclusion = "Requested known GUIDs confirmed for " + confirmedCount + "/" + identityMap.Count +
+                    " sampled IDs. " + (confirmedCount == identityMap.Count && identityMap.Count > 0 ? "" : "Inconclusive for unconfirmed objects; inspect the IFC.");
+                note(conclusion);
+                note("Export completed; output: " + target);
+                return conclusion;
             }
+            catch (Exception ex) { note("FAILED or cancelled: " + ex.Message); throw; }
         }
     }
 }

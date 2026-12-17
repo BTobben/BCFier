@@ -51,7 +51,7 @@ namespace Bcfier.OpenBim.Revit2024
                 if (linkStates.Any(s => s == null)) return null;
                 var exporter = AppDomain.CurrentDomain.GetAssemblies().Where(a => a.GetName().Name.IndexOf("IFC", StringComparison.OrdinalIgnoreCase) >= 0)
                     .Select(a => a.FullName + ":" + a.ManifestModule.ModuleVersionId).OrderBy(n => n).ToArray();
-                return NativeIfcCache.Key("host-ifc4rv-shared-no-links-v1", state, package.HostActiveViewPhaseId,
+                return NativeIfcCache.Key("host-ifc4rv-shared-no-links-2d-off-v2", package.ExcludeCad.ToString(), state, package.HostActiveViewPhaseId,
                     doc.Application.VersionBuild, string.Join("|", exporter), string.Join("|", linkStates),
                     Json.Create().Serialize(package.HostSharedOriginMm), package.HostProjectPositionAngleRadians.ToString("R", CultureInfo.InvariantCulture));
             }

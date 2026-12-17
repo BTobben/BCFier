@@ -13,7 +13,7 @@ namespace Bcfier.OpenBim.Revit2024
         // Conservative cache lifetime: within the same Revit process only. No disk timestamps
         // or assumptions about a newer central/cloud revision. Export the actual loaded link.
         private static readonly string Session = Guid.NewGuid().ToString("N");
-        private const string Profile = "native-ifc4rv-internal-full-last-phase-v1";
+        private const string Profile = "native-ifc4rv-internal-full-last-phase-2d-off-v2";
 
         private static Phase LastPhase(Document doc) => doc.Phases.Cast<Phase>().LastOrDefault();
 
@@ -26,7 +26,7 @@ namespace Bcfier.OpenBim.Revit2024
                 return version.VersionGUID.ToString("D") + ":" + version.NumberOfSaves.ToString(CultureInfo.InvariantCulture);
         }
 
-        private static string CacheKey(Document doc, string identity, string revision)
+        private static string CacheKey(Document doc, string identity, string revision, bool excludeCad)
         {
             try
             {
@@ -40,25 +40,36 @@ namespace Bcfier.OpenBim.Revit2024
                 var exporter = AppDomain.CurrentDomain.GetAssemblies()
                     .Where(a => a.GetName().Name.IndexOf("IFC", StringComparison.OrdinalIgnoreCase) >= 0)
                     .Select(a => a.FullName + ":" + a.ManifestModule.ModuleVersionId).OrderBy(n => n).ToArray();
-                return NativeIfcCache.Key(Session, Profile, identity, revision,
+                return NativeIfcCache.Key(Session, Profile, excludeCad.ToString(), identity, revision,
                     doc.Application.VersionBuild, LastPhase(doc)?.UniqueId, doc.ActiveProjectLocation?.UniqueId,
                     string.Join("|", worksets), string.Join("|", exporter));
             }
             catch (Exception) { return null; } // unknown revision/load state: re-export, do not guess the cache
         }
 
-        internal static void Plan(Document host, Document linked, LinkRecord link)
+        internal static void Plan(Document host, Document linked, LinkRecord link, bool excludeCad)
         {
             if (linked == null || !linked.IsLinked || !link.Loaded || link.Nested || link.OriginalKind != "native-rvt")
                 return;
             try
             {
+                // Never leave an old auto-export marked ready after a policy change/failure.
+                link.Kind = "native-rvt";
+                link.SourcePath = null;
+                link.Sha256 = null;
+                link.SourceBytes = null;
+                link.SourceLastWriteUtc = null;
+                link.ConfirmedSourceControls = 0;
+                link.SourceSampleCount = 0;
+                link.MissingSourceControlGuids = null;
+                link.NativeExcludeCad = excludeCad;
+                link.NativeExcludedCadCount = 0;
                 link.NativeModelIdentity = Identity(linked);
                 link.NativeExportPhase = LastPhase(linked)?.Name ?? "(exporter default)";
                 try { link.NativeRevision = Revision(linked); } catch (Exception) { link.NativeRevision = null; }
                 var controls = link.Controls ?? new List<ControlElement>();
                 RigidPlacement.Fit(controls.Select(c => new PointPair { From = c.HostCenterMetres, To = c.HostCenterMetres }).ToList());
-                link.NativeCacheKey = CacheKey(linked, link.NativeModelIdentity, link.NativeRevision);
+                link.NativeCacheKey = CacheKey(linked, link.NativeModelIdentity, link.NativeRevision, excludeCad);
                 var cached = NativeIfcCache.Read(LocalSettings.Root, link.NativeCacheKey);
                 if (cached != null && IfcLinkSources.Assign(host.PathName, link, cached.Path,
                     "Verified native RVT export cache", false, true) && link.Sha256 == cached.Sha256)
@@ -76,7 +87,7 @@ namespace Bcfier.OpenBim.Revit2024
                 link.SourceSampleCount = 0;
                 link.MissingSourceControlGuids = null;
                 link.NativeExportState = "Pending automatic export";
-                link.SourceResolution = "Export loaded RVT separately, full model; phase: " + link.NativeExportPhase;
+                link.SourceResolution = "Export loaded RVT separately, full model; CAD " + (excludeCad ? "excluded" : "allowed") + "; phase: " + link.NativeExportPhase;
                 link.SourceError = null;
             }
             catch (Exception ex)
@@ -94,7 +105,7 @@ namespace Bcfier.OpenBim.Revit2024
                 var instance = host.GetElement(link.InstanceUniqueId) as RevitLinkInstance;
                 var linked = instance?.GetLinkDocument();
                 if (linked == null || !linked.IsLinked || linked.IsModifiable || host.IsModifiable ||
-                    link.NativeModelIdentity != Identity(linked))
+                    link.NativeModelIdentity != Identity(linked) || link.NativeExcludeCad != package.ExcludeCad)
                     throw new InvalidOperationException("Native RVT link changed or is no longer available: " + link.InstanceName);
                 // No save, reload, open, unload or copy of any RVT. Work on the live linked document.
                 string before = null;
@@ -112,6 +123,11 @@ namespace Bcfier.OpenBim.Revit2024
                 package.WriteManifest();
                 try
                 {
+                    var candidates = ExportCandidates.Inspect(linked, null, link.NativeExcludeCad);
+                    candidates.Validate();
+                    link.NativeExcludedCadCount = candidates.ExcludedCadIds.Length;
+                    candidates.Write(package.DirectoryPath, Path.GetFileNameWithoutExtension(file));
+                    package.WriteManifest();
                     using (var options = new IFCExportOptions())
                     {
                         options.FileVersion = IFCVersion.IFC4RV;
@@ -123,6 +139,8 @@ namespace Bcfier.OpenBim.Revit2024
                         options.AddOption("ExportLinkedFiles", "DontExport");
                         options.AddOption("VisibleElementsOfCurrentView", "false");
                         options.AddOption("StoreIFCGUID", "false");
+                        options.AddOption("Export2DElements", "false");
+                        ExportCandidates.ApplyIds(options, candidates.ExplicitIds);
                         options.AddOption("ExportIFCCommonPropertySets", "true");
                         var phase = LastPhase(linked);
                         if (phase != null) options.AddOption("ActivePhaseId", phase.Id.Value.ToString(CultureInfo.InvariantCulture));
@@ -133,13 +151,15 @@ namespace Bcfier.OpenBim.Revit2024
                         if (!success || !File.Exists(target) || new FileInfo(target).Length == 0)
                             throw new IOException("Revit did not produce the native link IFC.");
                     }
+                    ExportCandidates.CheckExcludedCad(linked, target, candidates.ExcludedCadIds,
+                        Path.Combine(package.DirectoryPath, Path.GetFileNameWithoutExtension(file) + "-cad-check.txt"));
                     if (before != null && Revision(linked) != before)
                         throw new InvalidOperationException("Loaded link revision changed during export; result not trusted.");
                     if (!IfcLinkSources.Assign(host.PathName, link, target, "Exported from loaded native RVT", false, true))
                         throw new InvalidOperationException("Generated IFC could not be verified: " + link.SourceError);
                     link.NativeExportState = "Exported and source verified";
                     // Exporter assemblies may have loaded on first use; recalculate the fingerprint.
-                    link.NativeCacheKey = CacheKey(linked, link.NativeModelIdentity, before);
+                    link.NativeCacheKey = CacheKey(linked, link.NativeModelIdentity, before, link.NativeExcludeCad);
                     if (link.NativeCacheKey != null)
                     {
                         try { NativeIfcCache.Save(LocalSettings.Root, link.NativeCacheKey, target, link.Sha256); }

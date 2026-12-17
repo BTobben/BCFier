@@ -18,18 +18,19 @@ namespace Bcfier.OpenBim.Revit2024
             var preflightTimer = System.Diagnostics.Stopwatch.StartNew();
             var package = new CoordinationPackage
             {
-                Schema = "bcfier.openbim.coordination-preview/3",
+                Schema = "bcfier.openbim.coordination-preview/4",
                 CreatedUtc = DateTime.UtcNow.ToString("o"),
                 RevitVersion = doc.Application.VersionNumber,
                 HostTitle = doc.Title,
                 HostIdentity = doc.ProjectInformation.UniqueId,
                 HostDocumentPath = doc.PathName,
                 HostCoordinateBase = "Shared",
-                ExportScope = "Full model",
+                ExportScope = "Not selected",
                 ExportStatus = "Preflight started; no export",
                 IfcAssemblies = LoadedIfcAssemblies(),
                 Links = new List<LinkRecord>()
             };
+            package.ExcludeCad = ExportPolicy.ReadPreference(LocalSettings.Root, package.HostIdentity, package.HostDocumentPath)?.ExcludeCad ?? true;
             var position = doc.ActiveProjectLocation.GetProjectPosition(XYZ.Zero);
             package.HostSharedOriginMm = new[] { Mm(position.EastWest), Mm(position.NorthSouth), Mm(position.Elevation) };
             package.HostProjectPositionAngleRadians = position.Angle;
@@ -56,13 +57,45 @@ namespace Bcfier.OpenBim.Revit2024
 
         internal void SetScope(Document doc, View3D view)
         {
-            if (view != null && (view.IsTemplate || view.IsPerspective || view.IsTemporaryHideIsolateActive()))
+            if (view != null && !ExportCandidates.ValidView(view))
                 throw new InvalidOperationException("Choose a non-perspective 3D view without temporary hide/isolate; use permanent visibility settings.");
             ExportScope = view == null ? "Full model" : "Coordination view";
             ExportViewUniqueId = view?.UniqueId;
             ExportViewName = view?.Name;
-            var phase = ((View)view ?? doc.ActiveView)?.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId();
+            // Full model uses a deterministic last phase, not the incidental active sheet.
+            var phase = view == null ? doc.Phases.Cast<Phase>().LastOrDefault()?.Id : view.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId();
             HostActiveViewPhaseId = phase?.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            WriteManifest();
+        }
+
+        internal void RecordCandidates(ExportCandidates candidates)
+        {
+            HostCandidateCount = candidates.ModelCandidates.Length;
+            HostCadImportCount = candidates.CadImports;
+            HostCadLinkCount = candidates.CadLinks;
+            HostExcludedCadIds = candidates.ExcludedCadIds;
+            HostCategoryCounts = candidates.Categories;
+            HostWorksetCounts = candidates.Worksets;
+            HostDirectIdOption = candidates.ExplicitIds == null ? null : ExportPolicy.IdOption(candidates.ExplicitIds).Key;
+            candidates.Write(DirectoryPath, "host");
+            WriteManifest();
+        }
+
+        internal void SetCadPolicy(Document doc, bool excludeCad)
+        {
+            if (ExcludeCad == excludeCad) return;
+            ExcludeCad = excludeCad;
+            // Replan automatic native exports/cached native IFCs for the new policy. Existing
+            // original IFCs and explicitly selected external IFCs are never altered.
+            foreach (var link in Links.Where(l => l.Loaded && !l.Nested && l.OriginalKind == "native-rvt" &&
+                (l.Kind != "ifc" || l.NativeExportState == "Reuse cached native IFC")))
+            {
+                var instance = doc.GetElement(link.InstanceUniqueId) as RevitLinkInstance;
+                var loaded = instance?.GetLinkDocument();
+                if (loaded == null) throw new InvalidOperationException("Native RVT link is no longer loaded: " + link.InstanceName);
+                link.Controls = RevitElements.Sample(loaded, instance.GetTotalTransform(), true, null, excludeCad);
+                NativeRvtExport.Plan(doc, loaded, link, excludeCad);
+            }
             WriteManifest();
         }
 
@@ -76,7 +109,12 @@ namespace Bcfier.OpenBim.Revit2024
             WriteManifest();
             try
             {
-                HostControls = RevitElements.Sample(doc, Transform.Identity, true, view);
+                var candidates = ExportCandidates.Inspect(doc, view, ExcludeCad);
+                candidates.Validate();
+                RecordCandidates(candidates);
+                // Host-only diagnostics need no geometric control sampling.
+                HostControls = requireControls ? RevitElements.Sample(doc, Transform.Identity, true, view, ExcludeCad) :
+                    new List<ControlElement>();
                 if (requireControls)
                 {
                     if (HostControls.Count < 4)
@@ -101,7 +139,7 @@ namespace Bcfier.OpenBim.Revit2024
                 ExportStatus = "Host IFC export started: " + target;
                 IfcAssemblies = LoadedIfcAssemblies();
                 WriteManifest();
-                using (var options = HostOptions(view, HostActiveViewPhaseId))
+                using (var options = HostOptions(view, HostActiveViewPhaseId, candidates.ExplicitIds))
                 {
                     using (var transaction = new Transaction(doc, "Open BIM Suite - temporary IFC export"))
                     {
@@ -122,6 +160,7 @@ namespace Bcfier.OpenBim.Revit2024
                             throw new IOException("Revit did not produce the host IFC.");
                     }
                 }
+                ExportCandidates.CheckExcludedCad(doc, target, candidates.ExcludedCadIds, Path.Combine(DirectoryPath, "host-cad-check.txt"));
                 HostIfcPath = target;
                 // Recheck the post-export state; IFC assemblies can load during first export.
                 // Only a full-model export returning successfully with a rolled-back transaction is eligible.
@@ -142,7 +181,7 @@ namespace Bcfier.OpenBim.Revit2024
             }
         }
 
-        internal static IFCExportOptions HostOptions(View3D view, string phase)
+        internal static IFCExportOptions HostOptions(View3D view, string phase, long[] directIds = null)
         {
             var options = new IFCExportOptions();
             options.FileVersion = IFCVersion.IFC4RV;
@@ -152,8 +191,10 @@ namespace Bcfier.OpenBim.Revit2024
             options.AddOption("ExportLinkedFiles", "DontExport");
             options.AddOption("VisibleElementsOfCurrentView", view == null ? "false" : "true");
             options.AddOption("StoreIFCGUID", "false");
+            options.AddOption("Export2DElements", "false");
             options.AddOption("ExportIFCCommonPropertySets", "true");
             if (!string.IsNullOrEmpty(phase) && phase != "-1") options.AddOption("ActivePhaseId", phase);
+            ExportCandidates.ApplyIds(options, directIds);
             return options;
         }
 
@@ -192,12 +233,13 @@ namespace Bcfier.OpenBim.Revit2024
                 record.OriginalKind = IfcLinkSources.Classify(record);
                 var sampleTimer = System.Diagnostics.Stopwatch.StartNew();
                 if (record.Loaded && !record.Nested)
-                    record.Controls = RevitElements.Sample(loaded, transform, record.OriginalKind == "native-rvt");
+                    record.Controls = RevitElements.Sample(loaded, transform, record.OriginalKind == "native-rvt", null,
+                        package.ExcludeCad && record.OriginalKind == "native-rvt");
                 record.SampleMilliseconds = sampleTimer.ElapsedMilliseconds;
                 var sourceTimer = System.Diagnostics.Stopwatch.StartNew();
                 IfcLinkSources.Resolve(doc.PathName, record);
                 if (record.OriginalKind == "native-rvt")
-                    NativeRvtExport.Plan(doc, loaded, record);
+                    NativeRvtExport.Plan(doc, loaded, record, package.ExcludeCad);
                 if (record.Loaded && !record.Nested && record.Kind != "ifc" && record.Kind != "native-rvt-export" && !record.SourceCandidateNeedsReview)
                 {
                     var remembered = SourceMappings.Read(package, record);

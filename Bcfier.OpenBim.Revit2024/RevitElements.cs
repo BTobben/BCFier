@@ -31,12 +31,15 @@ namespace Bcfier.OpenBim.Revit2024
             return ids;
         }
 
-        internal static IEnumerable<Element> Physical(Document doc, View view = null)
+        internal static bool IsPhysical(Element e, View view = null) =>
+            e.Category != null && e.Category.CategoryType == CategoryType.Model &&
+            !e.ViewSpecific && !(e is RevitLinkInstance) && (view == null || !e.IsHidden(view));
+
+        internal static IEnumerable<Element> Physical(Document doc, View view = null, bool excludeCad = false)
         {
             var collector = view == null ? new FilteredElementCollector(doc) : new FilteredElementCollector(doc, view.Id);
             return collector.WhereElementIsNotElementType()
-                .Where(e => e.Category != null && e.Category.CategoryType == CategoryType.Model &&
-                    !e.ViewSpecific && !(e is RevitLinkInstance) && (view == null || !e.IsHidden(view)));
+                .Where(e => IsPhysical(e, view) && (!excludeCad || !(e is ImportInstance)));
         }
 
         internal static double[] Metres(XYZ p)
@@ -56,10 +59,10 @@ namespace Bcfier.OpenBim.Revit2024
 
         // Candidate centres are sampled in the source geometry frame, then moved by Revit's
         // actual instance transform. Compare multiple spatially distributed matching GUIDs.
-        internal static List<ControlElement> Sample(Document doc, Transform placement, bool native, View view = null)
+        internal static List<ControlElement> Sample(Document doc, Transform placement, bool native, View view = null, bool excludeCad = false)
         {
             var candidates = new List<ControlElement>();
-            foreach (var e in Physical(doc, view))
+            foreach (var e in Physical(doc, view, excludeCad))
             {
                 try
                 {

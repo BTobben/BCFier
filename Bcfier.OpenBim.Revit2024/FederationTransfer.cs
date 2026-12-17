@@ -32,11 +32,11 @@ namespace Bcfier.OpenBim.Revit2024
             var previous = Json.Create().Deserialize<CoordinationPackage>(File.ReadAllText(file));
             if (previous.Schema != package.Schema || previous.HostIdentity != package.HostIdentity ||
                 !string.Equals(previous.HostDocumentPath, package.HostDocumentPath, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Previous federation identity does not match the current project.");
+                throw new InvalidOperationException("Previous federation identity/profile does not match the current project or connector version. Send preview first.");
             if (checkScope && (!string.Equals(previous.ExportScope, package.ExportScope, StringComparison.Ordinal) ||
                 previous.ExportViewUniqueId != package.ExportViewUniqueId ||
-                previous.HostActiveViewPhaseId != package.HostActiveViewPhaseId))
-                throw new InvalidOperationException("Host export scope/view/phase changed. Send a new full preview.");
+                previous.HostActiveViewPhaseId != package.HostActiveViewPhaseId || previous.ExcludeCad != package.ExcludeCad))
+                throw new InvalidOperationException("Host export scope/view/phase or CAD policy changed. Send a new full preview.");
             var a = Active(previous).Select(x => x.InstanceUniqueId).OrderBy(x => x).ToArray();
             var b = package.Links.Where(x => x.Loaded && !x.Nested &&
                 (x.Kind == "ifc" || (allowPlannedNative && x.Kind == "native-rvt-export"))).Select(x => x.InstanceUniqueId).OrderBy(x => x).ToArray();

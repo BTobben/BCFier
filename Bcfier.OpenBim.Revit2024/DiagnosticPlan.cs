@@ -10,6 +10,7 @@ namespace Bcfier.OpenBim.Revit2024
     internal sealed class DiagnosticElement
     {
         internal long Id;
+        internal bool IsCad;
         internal string UniqueId, Category, Family, Type, Workset, Class;
         internal string FamilyType => Family + " / " + Type;
     }
@@ -52,10 +53,10 @@ namespace Bcfier.OpenBim.Revit2024
         {
             using (var file = new StreamWriter(path, false, new UTF8Encoding(true)))
             {
-                file.WriteLine("ElementId,UniqueId,Category,Family,Type,Workset,Class");
+                file.WriteLine("ElementId,UniqueId,Category,Family,Type,Workset,Class,ProjectCad");
                 foreach (var e in inventory.OrderBy(e => e.Id))
                     file.WriteLine(e.Id.ToString(CultureInfo.InvariantCulture) + "," + string.Join(",", new[] {
-                        e.UniqueId, e.Category, e.Family, e.Type, e.Workset, e.Class }.Select(Csv)));
+                        e.UniqueId, e.Category, e.Family, e.Type, e.Workset, e.Class, e.IsCad ? "true" : "false" }.Select(Csv)));
             }
         }
     }

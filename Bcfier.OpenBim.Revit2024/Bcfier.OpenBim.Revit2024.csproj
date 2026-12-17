@@ -4,7 +4,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <LangVersion>7.3</LangVersion>
     <AssemblyName>Bcfier.OpenBim.Revit2024</AssemblyName>
-    <Version>0.4.1</Version>
+    <Version>0.5.0</Version>
     <RootNamespace>Bcfier.OpenBim.Revit2024</RootNamespace>
     <RevitInstallDir Condition="'$(RevitInstallDir)' == ''">C:\Program Files\Autodesk\Revit 2024</RevitInstallDir>
   </PropertyGroup>

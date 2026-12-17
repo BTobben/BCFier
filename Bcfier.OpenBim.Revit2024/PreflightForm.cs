@@ -15,7 +15,8 @@ namespace Bcfier.OpenBim.Revit2024
         private readonly ComboBox scope = new ComboBox();
         private readonly ListView models = new ListView();
         private readonly TextBox details = new TextBox(), status = new TextBox();
-        private readonly CheckBox revision = new CheckBox();
+        private readonly CheckBox revision = new CheckBox(), reuse = new CheckBox();
+        internal bool AllowHostReuse => reuse.Checked && SelectedView == null;
         private readonly Button choose = new Button(), proceed = new Button(), close = new Button();
         private View3D[] views;
         internal View3D SelectedView => scope.SelectedIndex > 0 ? views[scope.SelectedIndex - 1] : null;
@@ -34,7 +35,7 @@ namespace Bcfier.OpenBim.Revit2024
             Font = SystemFonts.MessageBoxFont;
             ShowInTaskbar = false;
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 8 };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 9 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
@@ -43,6 +44,7 @@ namespace Bcfier.OpenBim.Revit2024
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             Controls.Add(layout);
 
@@ -107,6 +109,11 @@ namespace Bcfier.OpenBim.Revit2024
             revision.AutoSize = false;
             revision.Visible = !inspectOnly && !diagnostic;
             layout.Controls.Add(revision, 0, 6);
+            reuse.Text = "Reuse a verified unchanged full-model host IFC from this Revit session (if available).";
+            reuse.Checked = !diagnostic;
+            reuse.Visible = !inspectOnly && !nativeOnly;
+            reuse.Dock = DockStyle.Fill;
+            layout.Controls.Add(reuse, 0, 7);
             var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
             close.Text = inspectOnly ? "Close" : "Cancel";
             close.DialogResult = DialogResult.Cancel;
@@ -118,7 +125,7 @@ namespace Bcfier.OpenBim.Revit2024
                 proceed.AutoSize = true;
                 buttons.Controls.Add(proceed);
             }
-            layout.Controls.Add(buttons, 0, 7);
+            layout.Controls.Add(buttons, 0, 8);
             CancelButton = close;
             models.SelectedIndexChanged += (_, __) => ShowDetails();
             choose.Click += (_, __) => ChooseSource();
@@ -134,7 +141,7 @@ namespace Bcfier.OpenBim.Revit2024
         {
             models.BeginUpdate();
             models.Items.Clear();
-            models.Items.Add(new ListViewItem(new[] { package.HostTitle + " (host)", nativeOnly ? "Skip host" : "Export once",
+            models.Items.Add(new ListViewItem(new[] { package.HostTitle + " (host)", nativeOnly ? "Skip host" : "Export or verified reuse",
                 nativeOnly ? "Native RVT links only" : "No link geometry is re-exported" }));
             foreach (var link in package.Links)
             {
@@ -212,6 +219,7 @@ namespace Bcfier.OpenBim.Revit2024
         private void RefreshStatus()
         {
             var blockers = package.TransferBlockers(true);
+            reuse.Enabled = SelectedView == null;
             bool temporary = SelectedView != null && SelectedView.IsTemporaryHideIsolateActive();
             bool needsRevision = package.Links.Any(l => l.Loaded && !l.Nested);
             int partial = package.Links.Count(l => l.Kind == "ifc" && l.MissingSourceControlGuids?.Length > 0);

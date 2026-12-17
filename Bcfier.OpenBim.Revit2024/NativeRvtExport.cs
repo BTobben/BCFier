@@ -128,7 +128,8 @@ namespace Bcfier.OpenBim.Revit2024
                         if (phase != null) options.AddOption("ActivePhaseId", phase.Id.Value.ToString(CultureInfo.InvariantCulture));
                         bool success;
                         using (var exportScope = new IFCLinkDocumentExportScope(linked))
-                            success = linked.Export(package.DirectoryPath, file, options);
+                            using (var progress = ExportProgress.Begin(Path.Combine(package.DirectoryPath, "export-progress.log"), "native RVT: " + link.InstanceName))
+                            { success = linked.Export(package.DirectoryPath, file, options); progress.Completed(success); }
                         if (!success || !File.Exists(target) || new FileInfo(target).Length == 0)
                             throw new IOException("Revit did not produce the native link IFC.");
                     }

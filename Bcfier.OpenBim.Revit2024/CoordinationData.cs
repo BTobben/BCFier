@@ -67,6 +67,8 @@ namespace Bcfier.OpenBim.Revit2024
         public List<ControlElement> HostControls { get; set; }
         public string HostSha256 { get; set; }
         public string HostIfcPath { get; set; }
+        public bool HostExportReused { get; set; }
+        public string HostExportCacheStatus { get; set; }
         public string DirectoryPath { get; set; }
         public string HostCoordinateBase { get; set; }
         public double[] HostSharedOriginMm { get; set; }

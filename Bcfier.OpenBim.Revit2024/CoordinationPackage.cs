@@ -66,7 +66,7 @@ namespace Bcfier.OpenBim.Revit2024
             WriteManifest();
         }
 
-        internal void ExportHost(Document doc, View3D view, bool requireControls = false)
+        internal void ExportHost(Document doc, View3D view, bool requireControls = false, bool allowReuse = false)
         {
             SetScope(doc, view);
             var name = "host-" + Guid.NewGuid().ToString("N") + ".ifc";
@@ -83,27 +83,36 @@ namespace Bcfier.OpenBim.Revit2024
                         throw new InvalidOperationException("The selected host scope has fewer than four candidate control GUIDs. Choose a larger 3D coordination view or use Prepare package for a host-only diagnostic.");
                     RigidPlacement.Fit(HostControls.Select(c => new PointPair { From = c.HostCenterMetres, To = c.HostCenterMetres }).ToList());
                 }
+                string key = HostExportCache.Fingerprint(doc, this, view);
+                string cachedHash;
+                if (allowReuse && HostExportCache.TryCopy(doc, key, target, out cachedHash))
+                {
+                    HostIfcPath = target;
+                    HostSha256 = cachedHash;
+                    HostExportReused = true;
+                    HostExportCacheStatus = "Reused unchanged verified full-model host IFC (same Revit session)";
+                    ExportStatus = HostExportCacheStatus;
+                    return;
+                }
+                if (view == null) HostExportCache.Clear();
+                HostExportCacheStatus = view != null ? "Filtered host exports are never cached" :
+                    key == null ? "Unknown/modified host or linked document state; fresh export" :
+                    allowReuse ? "No verified matching cache; fresh export" : "Fresh export requested";
                 ExportStatus = "Host IFC export started: " + target;
                 IfcAssemblies = LoadedIfcAssemblies();
                 WriteManifest();
-                using (var options = new IFCExportOptions())
+                using (var options = HostOptions(view, HostActiveViewPhaseId))
                 {
-                    options.FileVersion = IFCVersion.IFC4RV;
-                    options.FilterViewId = view == null ? ElementId.InvalidElementId : view.Id;
-                    options.AddOption("SitePlacement", "Shared");
-                    options.AddOption("ExportLinkedFiles", "DontExport");
-                    options.AddOption("VisibleElementsOfCurrentView", view == null ? "false" : "true");
-                    options.AddOption("StoreIFCGUID", "false");
-                    options.AddOption("ExportIFCCommonPropertySets", "true");
-                    if (!string.IsNullOrEmpty(HostActiveViewPhaseId) && HostActiveViewPhaseId != "-1")
-                        options.AddOption("ActivePhaseId", HostActiveViewPhaseId);
-
                     using (var transaction = new Transaction(doc, "Open BIM Suite - temporary IFC export"))
                     {
                         if (transaction.Start() != TransactionStatus.Started)
                             throw new InvalidOperationException("Could not start IFC export transaction.");
                         bool exported;
-                        try { exported = doc.Export(DirectoryPath, name, options); }
+                        try
+                        {
+                            using (var progress = ExportProgress.Begin(Path.Combine(DirectoryPath, "export-progress.log"), "host IFC"))
+                            { exported = doc.Export(DirectoryPath, name, options); progress.Completed(exported); }
+                        }
                         finally
                         {
                             if (transaction.RollBack() != TransactionStatus.RolledBack)
@@ -114,6 +123,10 @@ namespace Bcfier.OpenBim.Revit2024
                     }
                 }
                 HostIfcPath = target;
+                // Recheck the post-export state; IFC assemblies can load during first export.
+                // Only a full-model export returning successfully with a rolled-back transaction is eligible.
+                if (view == null && HostExportCache.Register(doc, HostExportCache.Fingerprint(doc, this, view), target))
+                    HostExportCacheStatus += "; cached for this unchanged Revit session";
                 ExportStatus = "Host IFC export completed in " + timer.Elapsed.TotalSeconds.ToString("F1",
                     System.Globalization.CultureInfo.InvariantCulture) + " seconds";
             }
@@ -127,6 +140,21 @@ namespace Bcfier.OpenBim.Revit2024
                 IfcAssemblies = LoadedIfcAssemblies();
                 WriteManifest();
             }
+        }
+
+        internal static IFCExportOptions HostOptions(View3D view, string phase)
+        {
+            var options = new IFCExportOptions();
+            options.FileVersion = IFCVersion.IFC4RV;
+            options.FilterViewId = view == null ? ElementId.InvalidElementId : view.Id;
+            options.AddOption("SitePlacement", "Shared");
+            options.AddOption("ExportingLinks", "DontExport");
+            options.AddOption("ExportLinkedFiles", "DontExport");
+            options.AddOption("VisibleElementsOfCurrentView", view == null ? "false" : "true");
+            options.AddOption("StoreIFCGUID", "false");
+            options.AddOption("ExportIFCCommonPropertySets", "true");
+            if (!string.IsNullOrEmpty(phase) && phase != "-1") options.AddOption("ActivePhaseId", phase);
+            return options;
         }
 
         private static string[] LoadedIfcAssemblies() =>

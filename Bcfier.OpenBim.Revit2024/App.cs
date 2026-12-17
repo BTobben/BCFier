@@ -14,9 +14,14 @@ namespace Bcfier.OpenBim.Revit2024
     {
         public Result OnStartup(UIControlledApplication app)
         {
+            app.ControlledApplication.ProgressChanged += ExportProgress.OnProgress;
+            app.ControlledApplication.DocumentChanged += HostExportCache.Changed;
+            app.ControlledApplication.DocumentClosing += HostExportCache.Closing;
             var panel = app.CreateRibbonPanel("Open BIM Suite");
             Add(panel, "Preflight", "Model\npreflight", typeof(PreflightCommand),
                 "Inspect link sources and revisions without starting IFC export or changing the viewer.");
+            Add(panel, "ExportDiagnostics", "Export\ndiagnostics", typeof(ExportDiagnosticsCommand),
+                "Isolate host geometry by Element ID, category, family/type or workset; local diagnostic export only.");
             Add(panel, "PrepareNativeLinks", "Prepare\nRVT links", typeof(PrepareNativeCommand),
                 "Export only the loaded native RVT links separately; do not export the host or modify Suite.");
             Add(panel, "PreparePackage", "Prepare\npackage", typeof(PrepareCommand),
@@ -42,7 +47,14 @@ namespace Bcfier.OpenBim.Revit2024
             panel.AddItem(data);
         }
 
-        public Result OnShutdown(UIControlledApplication app) { return Result.Succeeded; }
+        public Result OnShutdown(UIControlledApplication app)
+        {
+            app.ControlledApplication.ProgressChanged -= ExportProgress.OnProgress;
+            app.ControlledApplication.DocumentChanged -= HostExportCache.Changed;
+            app.ControlledApplication.DocumentClosing -= HostExportCache.Closing;
+            HostExportCache.Clear();
+            return Result.Succeeded;
+        }
     }
 
     internal static class LocalSettings
@@ -91,23 +103,27 @@ namespace Bcfier.OpenBim.Revit2024
     {
         public Result Execute(ExternalCommandData data, ref string message, ElementSet elements)
         {
+            if (!OperationGate.TryEnter()) return Result.Cancelled;
             try
             {
                 var document = data.Application.ActiveUIDocument?.Document;
                 var package = CoordinationPackage.Inspect(document);
                 View3D view;
+                bool reuse;
                 using (var form = new PreflightForm(document, package, false, true, false))
                 {
                     if (form.ShowDialog() != DialogResult.OK) return Result.Cancelled;
                     view = form.SelectedView;
+                    reuse = form.AllowHostReuse;
                 }
-                package.ExportHost(document, view);
+                package.ExportHost(document, view, false, reuse);
                 TaskDialog.Show("Open BIM Suite", package.Summary() +
                     "\n\nHost IFC: " + package.HostIfcPath +
                     "\nPackage: " + package.DirectoryPath + "\nDiagnostic only. No models have been sent.");
                 return Result.Succeeded;
             }
             catch (Exception ex) { message = ex.Message; return Result.Failed; }
+            finally { OperationGate.Exit(); }
         }
     }
 
@@ -186,10 +202,12 @@ namespace Bcfier.OpenBim.Revit2024
                 var document = data.Application.ActiveUIDocument?.Document;
                 var package = CoordinationPackage.Inspect(document);
                 View3D view;
+                bool reuse;
                 using (var form = new PreflightForm(document, package, false, false, update))
                 {
                     if (form.ShowDialog() != DialogResult.OK) return Result.Cancelled;
                     view = form.SelectedView;
+                    reuse = form.AllowHostReuse;
                 }
                 var blockers = package.TransferBlockers(true);
                 if (blockers.Length != 0)
@@ -206,7 +224,8 @@ namespace Bcfier.OpenBim.Revit2024
                         "\n\nSave any existing viewer/issue work first. We attempt to align against spatially distributed matching IFC GUIDs. " +
                         "If the fit fails, review the partial preview and alignment log; do not run clashes. Inspect control points manually " +
                         "before relying on results. Reload updated IFC links in Revit first. Nested/unloaded links are excluded. " +
-                        "Filtered exports omit hidden host geometry; linked IFCs are reused in full.",
+                        "Filtered exports omit hidden host geometry; linked IFCs are reused in full. " +
+                        (reuse ? "A verified unchanged full-model host IFC may be reused." : "A fresh host IFC export is requested."),
                     CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.Cancel,
                     DefaultButton = TaskDialogResult.Cancel
                 };
@@ -221,7 +240,7 @@ namespace Bcfier.OpenBim.Revit2024
                 if (blockers.Length != 0)
                     throw new InvalidOperationException("Transfer blocked after native link export:\n" + string.Join("\n", blockers));
                 if (update) FederationTransfer.Previous(package);
-                package.ExportHost(document, view, true);
+                package.ExportHost(document, view, true, reuse);
                 package.VerifyLinkSources(false);
                 // Only plain DTOs, file IO and MCP run on the worker. No Revit API off the command thread.
                 var path = executable;

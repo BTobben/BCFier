@@ -61,6 +61,8 @@ namespace Bcfier.OpenBim.Revit2024
             // Fresh scan + hash from one stream per plain IFC. Never trust the preflight memo here.
             var hostScan = IfcSourceControls.Inspect(package.HostIfcPath,
                 (package.HostControls ?? new List<ControlElement>()).Select(c => c.Guid));
+            if (!string.IsNullOrEmpty(package.HostSha256) && package.HostSha256 != hostScan.Sha256)
+                throw new IOException("Host IFC changed after verified cache copy; viewer was not changed.");
             package.HostSha256 = hostScan.Sha256;
             package.HostControls = Confirm(package.HostIfcPath, package.HostControls, hostScan.Confirmed, report);
             foreach (var link in Active(package))
@@ -120,6 +122,8 @@ namespace Bcfier.OpenBim.Revit2024
                 {
                     Align(client, package, report);
                     package.VerifySources();
+                    if (Digest(package.HostIfcPath) != package.HostSha256)
+                        throw new IOException("Host IFC changed during transfer.");
                     foreach (var link in Active(package))
                         if (Digest(link.SourcePath) != link.Sha256)
                             throw new IOException("IFC changed during transfer: " + Path.GetFileName(link.SourcePath));

@@ -90,18 +90,32 @@ namespace Bcfier.OpenBim.Revit2024
         private static string Serialize(object config) =>
             (string)config.GetType().GetMethod("SerializeConfigToJson", Type.EmptyTypes).Invoke(config, null);
 
+        internal long ResolvePhase(Document doc, View3D view)
+        {
+            long viewPhase = view?.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId()?.Value ?? -1;
+            long requested = IsLegacy ? -1 : (long)IfcSetupPolicy.Get(configuration, "ActivePhaseId");
+            return IfcSetupPolicy.ResolvePhase(view != null, viewPhase, requested, doc.Phases.Cast<Phase>().Select(p => p.Id.Value).ToArray());
+        }
+
+        internal static ProjectLocation ResolveSite(Document doc, string site)
+        {
+            var location = string.IsNullOrEmpty(site) ? doc.ActiveProjectLocation :
+                doc.ProjectLocations.Cast<ProjectLocation>().SingleOrDefault(p => p.Name == site);
+            if (location == null) throw new InvalidOperationException("IFC setup refers to a missing project location: " + site);
+            return location;
+        }
+
         internal PreparedIfcSetup Prepare(Document doc, View3D view)
         {
             try
             {
-                long viewPhase = view?.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId()?.Value ?? -1;
-                long requested = IsLegacy ? -1 : (long)IfcSetupPolicy.Get(configuration, "ActivePhaseId");
-                long phase = IfcSetupPolicy.ResolvePhase(view != null, viewPhase, requested, doc.Phases.Cast<Phase>().Select(p => p.Id.Value).ToArray());
+                long phase = ResolvePhase(doc, view);
                 var phaseText = phase.ToString(CultureInfo.InvariantCulture);
                 if (IsLegacy)
                     return new PreparedIfcSetup(this, null, null, null, phaseText, "Shared",
                         IfcSetupPolicy.Fingerprint(Key, "connector", "IFC4RV;shared;2D=no;links=no", view?.UniqueId, phaseText),
-                        Label + "\r\nLegacy connector options; no native setup applied.");
+                        Label + "\r\nLegacy connector options; no native setup applied.", doc, view,
+                        null, ResolveSite(doc, null).UniqueId, new string[0], new string[0]);
                 var effective = IfcSetupPolicy.CopyForHost(configuration, view != null, view?.Id ?? ElementId.InvalidElementId,
                     ElementId.InvalidElementId, phase);
                 // Only plain STEP IFC is consumed by the connector. Native schema/representation
@@ -109,24 +123,24 @@ namespace Bcfier.OpenBim.Revit2024
                 if (effective.GetType().GetMethod("UpdateOptions", new[] { typeof(IFCExportOptions), typeof(ElementId) }) == null)
                     throw new InvalidOperationException("Native IFC UpdateOptions API is incompatible.");
                 var site = (string)IfcSetupPolicy.Get(effective, "SelectedSite");
-                if (!string.IsNullOrEmpty(site) && !doc.ProjectLocations.Cast<ProjectLocation>().Any(p => p.Name == site))
-                    throw new InvalidOperationException("IFC setup refers to a missing project location: " + site);
+                var location = ResolveSite(doc, site);
                 var sitePlacement = IfcSetupPolicy.Get(effective, "SitePlacement").ToString();
                 var assembly = effective.GetType().Assembly;
                 var sourceJson = Serialize(configuration);
                 var effectiveJson = Serialize(effective);
-                var inputs = new List<string>();
-                foreach (var name in new[] { "ExportUserDefinedPsets", "ExportUserDefinedParameterMapping" })
-                    if ((bool)IfcSetupPolicy.Get(effective, name))
-                        inputs.Add(IfcSetupPolicy.FileInput((string)IfcSetupPolicy.Get(effective, name + "FileName")));
+                var paths = new[] { "ExportUserDefinedPsets", "ExportUserDefinedParameterMapping" }
+                    .Where(name => (bool)IfcSetupPolicy.Get(effective, name))
+                    .Select(name => (string)IfcSetupPolicy.Get(effective, name + "FileName")).ToArray();
+                var inputs = paths.Select(IfcSetupPolicy.FileInput).ToArray();
                 var fingerprint = IfcSetupPolicy.Fingerprint(Key, assembly.FullName + ":" + assembly.ManifestModule.ModuleVersionId,
-                    effectiveJson, view?.UniqueId, phaseText, inputs.ToArray());
+                    IfcSetupPolicy.CanonicalJson(effectiveJson), view?.UniqueId, phaseText, inputs);
                 return new PreparedIfcSetup(this, effective, sourceJson, effectiveJson, phaseText, sitePlacement, fingerprint,
                     Label + "\r\nNative UpdateOptions; coordinate basis: " + sitePlacement + "; site: " + (site ?? "(active)") +
                     "; effective view geometry: " + IfcSetupPolicy.Get(effective, "UseActiveViewGeometry") +
                     "\r\nView scope: " + (view == null ? "(full model)" : view.Name + " [ID " + view.Id.Value + "]") +
                     "\r\nPhase: " + doc.GetElement(new ElementId(phase))?.Name +
-                    ". Connector overrides: plain IFC, no links/2D/GUID writeback, selected view/phase. No native-profile cache.");
+                    ". Connector overrides: plain IFC, no links/2D/GUID writeback, selected view/phase. No native-profile cache.",
+                    doc, view, site, location.UniqueId, paths, inputs);
             }
             catch (Exception ex) { throw new InvalidOperationException("Cannot apply IFC setup '" + Name + "': " + ex.GetBaseException().Message, ex); }
         }
@@ -153,11 +167,33 @@ namespace Bcfier.OpenBim.Revit2024
         internal string Fingerprint { get; }
         internal string Description { get; }
         private readonly string originalJson, effectiveJson;
+        private readonly Document owner;
+        private readonly string viewUniqueId, siteName, siteUniqueId;
+        private readonly string[] inputPaths, inputFingerprints;
 
         internal PreparedIfcSetup(IfcSetup setup, object config, string original, string json, string phase, string coordinateBase,
-            string fingerprint, string description)
-        { Setup = setup; effective = config; originalJson = original; effectiveJson = json; Phase = phase; CoordinateBase = coordinateBase;
-            Fingerprint = fingerprint; Description = description; }
+            string fingerprint, string description, Document doc, View3D view, string site, string locationUniqueId,
+            string[] paths, string[] inputs)
+        {
+            Setup = setup; effective = config; originalJson = original; effectiveJson = json; Phase = phase; CoordinateBase = coordinateBase;
+            Fingerprint = fingerprint; Description = description;
+            owner = doc; viewUniqueId = view?.UniqueId; siteName = site; siteUniqueId = locationUniqueId;
+            inputPaths = paths; inputFingerprints = inputs;
+        }
+
+        // The modal command owns a private clone. Never regenerate it just to compare
+        // a second serialization: export exactly the configuration the user confirmed.
+        // Revalidate the live dependencies that can actually change independently.
+        internal void Validate(Document doc, View3D view)
+        {
+            if (doc == null || !owner.IsValidObject || !(ReferenceEquals(owner, doc) || owner.Equals(doc)) ||
+                viewUniqueId != view?.UniqueId || (view != null && !ExportCandidates.ValidView(view)) ||
+                Phase != Setup.ResolvePhase(doc, view).ToString(CultureInfo.InvariantCulture))
+                throw new InvalidOperationException("IFC setup scope, document or phase changed. Reselect the setup before export.");
+            if (IfcSetup.ResolveSite(doc, siteName).UniqueId != siteUniqueId)
+                throw new InvalidOperationException("IFC setup project location changed. Reselect the setup before export.");
+            IfcSetupPolicy.VerifyFileInputs(inputPaths, inputFingerprints);
+        }
 
         internal void Write(string folder)
         {
@@ -175,6 +211,7 @@ namespace Bcfier.OpenBim.Revit2024
 
         internal IFCExportOptions Options(Document doc, View3D view, long[] ids)
         {
+            Validate(doc, view);
             if (Setup.IsLegacy) return CoordinationPackage.LegacyHostOptions(view, Phase, ids);
             var options = new IFCExportOptions();
             try

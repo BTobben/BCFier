@@ -65,15 +65,28 @@ internal static class IfcSetupPolicyTests
             a != IfcSetupPolicy.Fingerprint("native:A", "changed module", "json", "view", "7", "mapping") &&
             a != IfcSetupPolicy.Fingerprint("native:A", "module", "json", "view", "7", "changed mapping"),
             "setup fingerprint binds effective options, installed exporter and external inputs");
+        var jsonA = IfcSetupPolicy.CanonicalJson("{\"z\":3,\"class\":{\"b\":true,\"a\":null},\"items\":[2,1]}");
+        var jsonB = IfcSetupPolicy.CanonicalJson("{\"items\":[2,1],\"class\":{\"a\":null,\"b\":true},\"z\":3}");
+        Check(jsonA == jsonB, "native setup JSON object member order has no effect on fingerprint");
+        Check(jsonA != IfcSetupPolicy.CanonicalJson("{\"items\":[1,2],\"class\":{\"a\":null,\"b\":true},\"z\":3}"),
+            "native setup JSON array order still affects fingerprint");
+        Check(jsonA != IfcSetupPolicy.CanonicalJson("{\"items\":[2,1],\"class\":{\"a\":null,\"b\":false},\"z\":3}"),
+            "native setup JSON value changes still affect fingerprint");
+        IfcSetupPolicy.VerifyFileInputs(new string[0], new string[0]);
+        Check(true, "frozen setup with no enabled external inputs validates");
         string temp = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".txt");
         try
         {
             File.WriteAllText(temp, "mapping A");
             string before = IfcSetupPolicy.FileInput(temp);
+            IfcSetupPolicy.VerifyFileInputs(new[] { temp }, new[] { before });
+            Check(true, "frozen setup validates unchanged external input");
             File.WriteAllText(temp, "mapping B");
+            Reject(() => IfcSetupPolicy.VerifyFileInputs(new[] { temp }, new[] { before }), "frozen setup blocks changed external input");
             Check(before != IfcSetupPolicy.FileInput(temp), "enabled mapping file byte change invalidates setup identity");
             File.Delete(temp);
             Reject(() => IfcSetupPolicy.FileInput(temp), "missing enabled mapping file blocks setup");
+            Reject(() => IfcSetupPolicy.VerifyFileInputs(new[] { temp }, new[] { before }), "frozen setup blocks deleted external input");
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }

@@ -100,9 +100,8 @@ namespace Bcfier.OpenBim.Revit2024
             try
             {
                 if (setup == null) throw new InvalidOperationException("No IFC export setup selected.");
-                var prepared = setup.Setup.Prepare(doc, basis);
-                if (prepared.Fingerprint != setup.Fingerprint)
-                    throw new InvalidOperationException("IFC setup inputs changed after confirmation. No export started.");
+                var prepared = setup;
+                prepared.Validate(doc, basis);
                 prepared.Write(folder);
                 note("Starting IFC export using " + prepared.Setup.Name + "; phase ID: " + prepared.Phase + "; fingerprint: " + prepared.Fingerprint);
                 var filename = "diagnostic.ifc";

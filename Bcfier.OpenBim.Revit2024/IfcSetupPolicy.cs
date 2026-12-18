@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -81,6 +82,31 @@ namespace Bcfier.OpenBim.Revit2024
             string phase, params string[] externalInputs) =>
             NativeIfcCache.Key(new[] { "host-setup-v1", key, exporterIdentity, effectiveJson, viewId, phase }
                 .Concat(externalInputs ?? new string[0]).ToArray());
+
+        // JSON object member order is not an export setting. Keep every value and array order.
+        internal static string CanonicalJson(string json)
+        {
+            return Json.Create().Serialize(CanonicalValue(Json.Create().DeserializeObject(json)));
+        }
+
+        private static object CanonicalValue(object value)
+        {
+            if (value is IDictionary<string, object> dictionary)
+            {
+                var ordered = new SortedDictionary<string, object>(StringComparer.Ordinal);
+                foreach (var pair in dictionary) ordered.Add(pair.Key, CanonicalValue(pair.Value));
+                return ordered;
+            }
+            if (value is IList list) return list.Cast<object>().Select(CanonicalValue).ToArray();
+            return value;
+        }
+
+        internal static void VerifyFileInputs(string[] paths, string[] expected)
+        {
+            if (paths == null || expected == null || paths.Length != expected.Length ||
+                !paths.Select(FileInput).SequenceEqual(expected, StringComparer.Ordinal))
+                throw new InvalidOperationException("Enabled IFC setup mapping/property-set inputs changed. Reselect the setup before export.");
+        }
 
         internal static string FileInput(string path)
         {

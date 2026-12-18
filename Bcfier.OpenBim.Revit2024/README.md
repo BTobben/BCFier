@@ -1,4 +1,4 @@
-# Open BIM Suite connector for Revit 2024 — preview 0.5.2
+# Open BIM Suite connector for Revit 2024 — preview 0.5.3
 
 Independent local connector in the BCFier fork; the original Revit 2015–2022 projects and BCFier UI remain unchanged. The repository's existing GPL-3.0 licensing terms apply. No external service, AI model or cloud account is required.
 
@@ -16,7 +16,9 @@ Independent local connector in the BCFier fork; the original Revit 2015–2022 p
 | Open issues | Open BCF 2.1/3.x, pick a topic/viewpoint and navigate to exact IFC GUID matches in the host and loaded linked documents. |
 | Settings | Select the trusted installed Suite MCP adapter. |
 
-### Export policy (v0.5.2)
+### Export policy (v0.5.3)
+
+- v0.5.3 fixes a false setup-change warning observed in Model preflight / Send preview with a native IFC2x3 built-in setup. The modal command now retains the exact private, cloned, effective setup shown during preflight, rather than constructing and serializing another clone at confirmation/export. It revalidates the live document, selected view, phase, project location identity and enabled external file fingerprints immediately before use. Canonical JSON property ordering eliminates order-dependent fingerprints across runs without ignoring option values. The native exporter still assembles the actual options via its own UpdateOptions method. The exact source of the previously unequal serialized fingerprints was not captured; installed-Revit testing remains necessary. The first Send preview after updating creates a fresh federation; old setup fingerprints may no longer match.
 
 - Choose the **IFC export setup** in Model preflight, Prepare package, Send preview, Update models or Export diagnostics. Select the same named setup as in Revit **File > Export > IFC**. The preflight remembers the exact setup name per project alongside the view/CAD preference. A missing or first-use configuration requires explicit selection; no automatic legacy fallback.
 - The connector discovers the already-loaded official `IFCExporterUIOverride` assembly, reads its native `IFCExportConfigurationsMap` (built-in, saved and In-Session setups), clones the selected `IFCExportConfiguration` and invokes its own `UpdateOptions(IFCExportOptions, ElementId)` method. It temporarily sets and restores the IFC UI's document context for native configuration reading and option assembly. It does not install, load another IFC DLL, change bindings, manipulate IFC setup storage, or replace the native geometry exporter. No Autodesk UI DLL is distributed or referenced at build time. The IFC UI contract was checked against Autodesk's 24.3.40 source; the exact installed version must still be validated in Revit. If no compatible UI is loaded, open File > Export > IFC, cancel, and retry. Multiple/incompatible assemblies fail closed. Explicit **Connector v0.5.1 — IFC4 Reference View (legacy)** remains for comparison.
@@ -75,7 +77,7 @@ Requires the .NET SDK, .NET Framework 4.8 Developer Pack and an installed licens
 
 For a nonstandard installation pass -RevitInstallDir "D:\Autodesk\Revit 2024". Installation is per user; no administrator is required by the script. Remove the Bcfier.OpenBim.Revit2024.addin manifest under %APPDATA%\Autodesk\Revit\Addins\2024 to disable it. The original BCFier manifest is not touched. Select the official open-3d-viewer-mcp.exe from the Open BIM Suite installation on first use; the adapter can start the viewer when installed alongside its official binaries. Save any open Suite session before the first send.
 
-## Diagnostics (v0.5.2)
+## Diagnostics (v0.5.3)
 
 **Export diagnostics** is independent of the IFC-link preflight and never sends models to Suite. It creates a new local Diagnostics folder, writes the host candidate inventory (64-bit IDs, category, family/type, workset, class and UniqueId), and offers these test modes:
 

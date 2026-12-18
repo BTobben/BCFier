@@ -254,12 +254,10 @@ namespace Bcfier.OpenBim.Revit2024
                 throw new InvalidOperationException(candidateError ?? policyError ?? "Choose a valid coordination view or full model first.");
             if (SelectedSetup == null || preparedSetup == null || setupError != null)
                 throw new InvalidOperationException(setupError ?? "Choose a valid IFC export setup first.");
+            preparedSetup.Validate(document, SelectedView);
             package.SetScope(document, SelectedView);
             package.RecordCandidates(candidates);
-            var fresh = SelectedSetup.Prepare(document, SelectedView);
-            if (fresh.Fingerprint != preparedSetup.Fingerprint)
-                throw new InvalidOperationException("IFC setup inputs changed. Reselect the setup before export.");
-            package.SetExportSetup(SelectedSetup, fresh);
+            package.SetExportSetup(SelectedSetup, preparedSetup);
         }
 
         private bool SaveSettings() => ExportPolicy.SavePreference(LocalSettings.Root, package.HostIdentity, package.HostDocumentPath,

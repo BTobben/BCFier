@@ -99,13 +99,13 @@ namespace Bcfier.OpenBim.Revit2024
             WriteManifest();
         }
 
-        private IfcSetup hostSetup;
+        private PreparedIfcSetup hostSetup;
 
         internal void SetExportSetup(IfcSetup setup, PreparedIfcSetup prepared)
         {
             if (setup == null || prepared == null || prepared.Setup != setup)
                 throw new InvalidOperationException("Choose a valid IFC export setup.");
-            hostSetup = setup;
+            hostSetup = prepared;
             HostIfcSetupKey = setup.Key;
             HostIfcSetupName = setup.Name;
             HostIfcSetupFingerprint = prepared.Fingerprint;
@@ -132,12 +132,13 @@ namespace Bcfier.OpenBim.Revit2024
         internal void ExportHost(Document doc, View3D view, bool requireControls = false, bool allowReuse = false)
         {
             if (hostSetup == null) throw new InvalidOperationException("No IFC export setup selected.");
-            var prepared = hostSetup.Prepare(doc, view);
+            var prepared = hostSetup;
+            prepared.Validate(doc, view);
             if (HostIfcSetupFingerprint != prepared.Fingerprint)
-                throw new InvalidOperationException("IFC setup, phase or external mapping file changed since preflight. Run preflight again.");
+                throw new InvalidOperationException("Confirmed IFC setup differs from the preflight manifest. Run preflight again.");
             SetScope(doc, view);
-            SetExportSetup(hostSetup, prepared);
-            allowReuse = allowReuse && hostSetup.IsLegacy;
+            SetExportSetup(prepared.Setup, prepared);
+            allowReuse = allowReuse && prepared.Setup.IsLegacy;
             var name = "host-" + Guid.NewGuid().ToString("N") + ".ifc";
             var target = Path.Combine(DirectoryPath, name);
             var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -169,7 +170,7 @@ namespace Bcfier.OpenBim.Revit2024
                     return;
                 }
                 if (view == null) HostExportCache.Clear();
-                HostExportCacheStatus = !hostSetup.IsLegacy ? "Native IFC setup exports are not cached" : view != null ? "Filtered host exports are never cached" :
+                HostExportCacheStatus = !prepared.Setup.IsLegacy ? "Native IFC setup exports are not cached" : view != null ? "Filtered host exports are never cached" :
                     key == null ? "Unknown/modified host or linked document state; fresh export" :
                     allowReuse ? "No verified matching cache; fresh export" : "Fresh export requested";
                 ExportStatus = "Host IFC export started: " + target;

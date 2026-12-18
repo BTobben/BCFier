@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <LangVersion>7.3</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\SuiteMcpClient.cs" Link="SuiteMcpClient.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\Json.cs" Link="Json.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\RigidPlacement.cs" Link="RigidPlacement.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\BcfArchive.cs" Link="BcfArchive.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\NativeIfcCache.cs" Link="NativeIfcCache.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\IfcLinkSources.cs" Link="IfcLinkSources.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\IfcSourceControls.cs" Link="IfcSourceControls.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\CoordinationData.cs" Link="CoordinationData.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\ControlSampler.cs" Link="ControlSampler.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\FederationTransfer.cs" Link="FederationTransfer.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\DiagnosticPlan.cs" Link="DiagnosticPlan.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\HostIfcReuse.cs" Link="HostIfcReuse.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\ExportPolicy.cs" Link="ExportPolicy.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\IfcSetupPolicy.cs" Link="IfcSetupPolicy.cs" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Xml.Linq" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+</Project>

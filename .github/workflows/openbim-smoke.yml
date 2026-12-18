@@ -1,0 +1,73 @@
+name: Open BIM connector smoke tests
+on:
+  pull_request:
+    paths:
+      - 'Bcfier.OpenBim.Revit2024/**'
+      - 'tests/**'
+      - '.github/workflows/openbim-smoke.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run isolated protocol and logic tests
+        shell: pwsh
+        run: ./tests/Run-OpenBimProtocolSmoke.ps1
+  compile-revit2024:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile against pinned NuGet Revit 2024 API references (not a runtime test)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'bcfier-revit-references'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $project = Join-Path $root 'References.csproj'
+          @'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>net48</TargetFramework></PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2024.3.60" />
+              <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="2024.3.60" />
+              <PackageReference Include="Nice3point.Revit.Api.RevitAPIIFC" Version="2024.3.60" />
+            </ItemGroup>
+          </Project>
+          '@ | Set-Content -LiteralPath $project
+          $cache = Join-Path $root 'packages'
+          dotnet restore $project "--packages" $cache --source https://api.nuget.org/v3/index.json
+          if ($LASTEXITCODE -ne 0) { throw 'Reference restore failed.' }
+          $refs = Join-Path $root 'api'
+          New-Item -ItemType Directory -Force -Path $refs | Out-Null
+          foreach ($dll in @('RevitAPI', 'RevitAPIUI', 'RevitAPIIFC')) {
+            $package = Join-Path $cache ("nice3point.revit.api." + $dll.ToLowerInvariant() + "/2024.3.60")
+            $assembly = Get-ChildItem -LiteralPath $package -Filter "$dll.dll" -Recurse -File | Select-Object -First 1
+            if (-not $assembly) { throw "Missing $dll.dll in pinned package." }
+            Copy-Item -LiteralPath $assembly.FullName -Destination $refs
+          }
+          dotnet build Bcfier.OpenBim.Revit2024/Bcfier.OpenBim.Revit2024.csproj -c Release "-p:RevitInstallDir=$refs"
+          if ($LASTEXITCODE -ne 0) { throw 'Revit add-in compile failed.' }
+          # Stage only our own add-in DLL and installer. Never package Autodesk binaries.
+      - name: Prepare unsigned preview artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $module = 'Bcfier.OpenBim.Revit2024'
+          $out = Join-Path $env:RUNNER_TEMP 'bcfier-preview'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $dll = Join-Path $out 'Bcfier.OpenBim.Revit2024.dll'
+          Copy-Item "$module/bin/Release/net48/Bcfier.OpenBim.Revit2024.dll" $dll
+          (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash | Set-Content -LiteralPath "$dll.sha256" -Encoding ASCII
+          Copy-Item "$module/install-preview.ps1" $out
+          Copy-Item "$module/README.md" $out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BCFier-OpenBim-Revit2024-preview
+          path: ${{ runner.temp }}/bcfier-preview/
+          if-no-files-found: error
+          retention-days: 30

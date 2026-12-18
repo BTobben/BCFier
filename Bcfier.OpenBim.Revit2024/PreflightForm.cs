@@ -13,7 +13,10 @@ namespace Bcfier.OpenBim.Revit2024
         private readonly Document document;
         private readonly CoordinationPackage package;
         private readonly bool inspectOnly, diagnostic, nativeOnly;
-        private readonly ComboBox scope = new ComboBox();
+        private readonly ComboBox scope = new ComboBox(), setupList = new ComboBox();
+        private string setupNotice, setupError;
+        private PreparedIfcSetup preparedSetup;
+        private IfcSetup SelectedSetup => setupList.SelectedItem as IfcSetup;
         private readonly ListView models = new ListView();
         private readonly TextBox details = new TextBox(), status = new TextBox();
         private readonly CheckBox revision = new CheckBox(), reuse = new CheckBox(), cad = new CheckBox();
@@ -23,7 +26,7 @@ namespace Bcfier.OpenBim.Revit2024
         private ExportCandidates candidates;
         private string candidateError, policyError;
         private bool HasScope => scope.SelectedIndex >= 1;
-        internal bool AllowHostReuse => reuse.Checked && HasScope && SelectedView == null;
+        internal bool AllowHostReuse => reuse.Checked && HasScope && SelectedView == null && SelectedSetup?.IsLegacy == true;
         private readonly Button choose = new Button(), proceed = new Button(), close = new Button();
         private View3D[] views;
         internal View3D SelectedView => scope.SelectedIndex >= 2 ? views[scope.SelectedIndex - 2] : null;
@@ -42,9 +45,10 @@ namespace Bcfier.OpenBim.Revit2024
             Font = SystemFonts.MessageBoxFont;
             ShowInTaskbar = false;
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 11 };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 12 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
@@ -75,7 +79,7 @@ namespace Bcfier.OpenBim.Revit2024
                 {
                     var previous = FederationTransfer.Previous(package, false, true);
                     saved = new ExportPreference { Scope = previous.ExportScope,
-                        ViewUniqueId = previous.ExportViewUniqueId, ExcludeCad = previous.ExcludeCad };
+                        ViewUniqueId = previous.ExportViewUniqueId, ExcludeCad = previous.ExcludeCad, IfcSetupKey = previous.HostIfcSetupKey };
                     package.SetCadPolicy(doc, saved.ExcludeCad);
                 }
                 catch (InvalidOperationException) { }
@@ -85,13 +89,25 @@ namespace Bcfier.OpenBim.Revit2024
                 views.Select(v => v.UniqueId).ToArray()) + 1;
             scope.Enabled = !nativeOnly;
             layout.Controls.Add(scope, 0, 1);
+            setupList.DropDownStyle = ComboBoxStyle.DropDownList;
+            setupList.Dock = DockStyle.Fill;
+            setupList.Items.Add(nativeOnly ? "Native RVT-only exports use the connector's separate link policy" : "Choose the IFC export setup (same as File > Export > IFC)");
+            if (!nativeOnly)
+            {
+                var setups = IfcSetup.Read(doc, out setupNotice);
+                setupList.Items.AddRange(setups.Cast<object>().ToArray());
+                setupList.SelectedIndex = IfcSetupPolicy.SelectionIndex(saved?.IfcSetupKey, setups.Select(x => x.Key)) + 1;
+            }
+            else setupList.SelectedIndex = 0;
+            setupList.Enabled = !nativeOnly;
+            layout.Controls.Add(setupList, 0, 2);
             cad.Text = "Exclude project-level CAD links and imports (DWG/DXF/SAT etc.) from new host/native RVT IFC exports. Embedded family CAD is not filtered.";
             cad.Checked = package.ExcludeCad;
             cad.Dock = DockStyle.Fill;
-            layout.Controls.Add(cad, 0, 2);
+            layout.Controls.Add(cad, 0, 3);
             candidateSummary.Dock = DockStyle.Fill;
             candidateSummary.AutoEllipsis = true;
-            layout.Controls.Add(candidateSummary, 0, 3);
+            layout.Controls.Add(candidateSummary, 0, 4);
 
             models.Dock = DockStyle.Fill;
             models.View = System.Windows.Forms.View.Details;
@@ -101,7 +117,7 @@ namespace Bcfier.OpenBim.Revit2024
             models.Columns.Add("Model", 225);
             models.Columns.Add("Action", 190);
             models.Columns.Add("IFC source / revision (UTC)", 550);
-            layout.Controls.Add(models, 0, 4);
+            layout.Controls.Add(models, 0, 5);
 
             choose.Text = "Select IFC source…";
             choose.AutoSize = true;
@@ -112,31 +128,31 @@ namespace Bcfier.OpenBim.Revit2024
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
             actions.Controls.Add(choose);
             actions.Controls.Add(remember);
-            layout.Controls.Add(actions, 0, 5);
+            layout.Controls.Add(actions, 0, 6);
 
             details.Multiline = true;
             details.ReadOnly = true;
             details.ScrollBars = ScrollBars.Both;
             details.WordWrap = false;
             details.Dock = DockStyle.Fill;
-            layout.Controls.Add(details, 0, 6);
+            layout.Controls.Add(details, 0, 7);
             status.Multiline = true;
             status.ReadOnly = true;
             status.ScrollBars = ScrollBars.Vertical;
             status.Dock = DockStyle.Fill;
-            layout.Controls.Add(status, 0, 7);
+            layout.Controls.Add(status, 0, 8);
 
             revision.Text = "I have verified that the selected IFCs represent the loaded link revisions (reload updated links first). "
                 + "Matching GUIDs and file timestamps alone cannot certify revision parity.";
             revision.Dock = DockStyle.Fill;
             revision.AutoSize = false;
             revision.Visible = !inspectOnly && !diagnostic;
-            layout.Controls.Add(revision, 0, 8);
+            layout.Controls.Add(revision, 0, 9);
             reuse.Text = "Reuse a verified unchanged full-model host IFC from this Revit session (if available).";
             reuse.Checked = !diagnostic;
             reuse.Visible = !inspectOnly && !nativeOnly;
             reuse.Dock = DockStyle.Fill;
-            layout.Controls.Add(reuse, 0, 9);
+            layout.Controls.Add(reuse, 0, 10);
             var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
             close.Text = inspectOnly ? "Close" : "Cancel";
             close.DialogResult = DialogResult.Cancel;
@@ -148,11 +164,12 @@ namespace Bcfier.OpenBim.Revit2024
                 proceed.AutoSize = true;
                 buttons.Controls.Add(proceed);
             }
-            layout.Controls.Add(buttons, 0, 10);
+            layout.Controls.Add(buttons, 0, 11);
             CancelButton = close;
             models.SelectedIndexChanged += (_, __) => ShowDetails();
             choose.Click += (_, __) => ChooseSource();
-            scope.SelectedIndexChanged += (_, __) => { RefreshCandidates(); ShowDetails(); RefreshStatus(); };
+            scope.SelectedIndexChanged += (_, __) => { RefreshCandidates(); RefreshSetup(); ShowDetails(); RefreshStatus(); };
+            setupList.SelectedIndexChanged += (_, __) => { RefreshSetup(); ShowDetails(); RefreshStatus(); };
             cad.CheckedChanged += (_, __) =>
             {
                 try
@@ -163,6 +180,7 @@ namespace Bcfier.OpenBim.Revit2024
                 catch (Exception ex) { policyError = "CAD policy could not be applied: " + ex.Message; }
                 revision.Checked = false;
                 RefreshCandidates();
+                RefreshSetup();
                 RefreshRows(null);
             };
             remember.Click += (_, __) =>
@@ -178,7 +196,21 @@ namespace Bcfier.OpenBim.Revit2024
             revision.CheckedChanged += (_, __) => RefreshStatus();
             proceed.Click += (_, __) => Accept();
             RefreshCandidates();
+            RefreshSetup();
             RefreshRows(null);
+        }
+
+        private void RefreshSetup()
+        {
+            preparedSetup = null; setupError = null;
+            if (nativeOnly) return;
+            try
+            {
+                if (!HasScope || SelectedSetup == null) { package.ClearExportSetup(); return; }
+                preparedSetup = SelectedSetup.Prepare(document, SelectedView);
+                package.SetExportSetup(SelectedSetup, preparedSetup);
+            }
+            catch (Exception ex) { preparedSetup = null; package.ClearExportSetup(); setupError = ex.GetBaseException().Message; }
         }
 
         private void RefreshCandidates()
@@ -220,19 +252,26 @@ namespace Bcfier.OpenBim.Revit2024
         {
             if (!HasScope || candidates == null || candidateError != null || policyError != null)
                 throw new InvalidOperationException(candidateError ?? policyError ?? "Choose a valid coordination view or full model first.");
+            if (SelectedSetup == null || preparedSetup == null || setupError != null)
+                throw new InvalidOperationException(setupError ?? "Choose a valid IFC export setup first.");
             package.SetScope(document, SelectedView);
             package.RecordCandidates(candidates);
+            var fresh = SelectedSetup.Prepare(document, SelectedView);
+            if (fresh.Fingerprint != preparedSetup.Fingerprint)
+                throw new InvalidOperationException("IFC setup inputs changed. Reselect the setup before export.");
+            package.SetExportSetup(SelectedSetup, fresh);
         }
 
         private bool SaveSettings() => ExportPolicy.SavePreference(LocalSettings.Root, package.HostIdentity, package.HostDocumentPath,
             new ExportPreference { Scope = SelectedView == null ? "Full model" : "Coordination view",
-                ViewUniqueId = SelectedView?.UniqueId, ExcludeCad = cad.Checked });
+                ViewUniqueId = SelectedView?.UniqueId, ExcludeCad = cad.Checked, IfcSetupKey = SelectedSetup?.Key });
 
         private string HostDetails()
         {
             if (nativeOnly) return "Only native RVT exports are prepared; original IFCs are not filtered.";
             if (candidates == null) return candidateError ?? "Select an existing coordination view to count host candidates.";
-            return "Host candidates (collector estimate; not IFC entity counts): " + candidates.ModelCandidates.Length +
+            return (preparedSetup?.Description ?? setupError ?? setupNotice ?? "Choose an IFC export setup.") + "\r\n\r\n" +
+                "Host candidates (collector estimate; not IFC entity counts): " + candidates.ModelCandidates.Length +
                 "\r\nRevit links excluded: " + candidates.RvtLinks + "; project-level CAD excluded: " + candidates.ExcludedCadIds.Length +
                 "\r\nDirect ID filter: " + (candidates.ExplicitIds == null ? "not required" : candidates.ExplicitIds.Length + " IDs") +
                 "\r\nBy category:\r\n" + string.Join("\r\n", candidates.Categories.Select(c => c.Count + "  " + c.Name)) +
@@ -324,20 +363,22 @@ namespace Bcfier.OpenBim.Revit2024
         private void RefreshStatus()
         {
             var blockers = package.TransferBlockers(true);
-            reuse.Enabled = HasScope && SelectedView == null;
-            remember.Enabled = !nativeOnly && HasScope && candidates != null && candidateError == null && policyError == null;
+            reuse.Enabled = HasScope && SelectedView == null && SelectedSetup?.IsLegacy == true;
+            remember.Enabled = !nativeOnly && HasScope && candidates != null && candidateError == null && policyError == null && preparedSetup != null && setupError == null;
             bool temporary = SelectedView != null && SelectedView.IsTemporaryHideIsolateActive();
             bool needsRevision = package.Links.Any(l => l.Loaded && !l.Nested);
             int partial = package.Links.Count(l => l.Kind == "ifc" && l.MissingSourceControlGuids?.Length > 0);
             status.Text = (partial == 0 ? "" : partial + " source(s) have partial GUID matches; absent GUIDs are excluded from alignment. ") +
                 (blockers.Length == 0 ? "Source paths ready. " : string.Join("\r\n", blockers) + "\r\n") +
                 (nativeOnly ? "" : !HasScope ? "Choose a coordination view or explicitly choose full model." : SelectedView == null ? "Full-model host scope." : "Filtered host only; original IFC links remain complete. Hidden host geometry may be missing from clash results.") +
+                (nativeOnly ? "" : "\r\n" + (setupError ?? (SelectedSetup == null ? setupNotice : preparedSetup == null ? "Choose an export scope." :
+                    "IFC setup: " + SelectedSetup.Name + (SelectedSetup.IsLegacy ? " (legacy)" : " (native; no host cache).")))) +
                 (candidateError == null ? "" : " " + candidateError) + (policyError == null ? "" : " " + policyError) +
                 (temporary ? " Disable temporary hide/isolate; permanently hide elements instead." : "") +
                 (nativeOnly ? " Only pending native RVT links will be exported. No host export." :
                     diagnostic ? " Diagnostic export is not a complete federation; nothing is sent." : "");
             proceed.Enabled = policyError == null && (nativeOnly ? package.Links.Any(l => l.Kind == "native-rvt-export") :
-                HasScope && candidates != null && candidateError == null && !temporary && (diagnostic || (blockers.Length == 0 && (!needsRevision || revision.Checked))));
+                HasScope && candidates != null && candidateError == null && preparedSetup != null && setupError == null && !temporary && (diagnostic || (blockers.Length == 0 && (!needsRevision || revision.Checked))));
         }
 
         private void Accept()

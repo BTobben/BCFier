@@ -61,6 +61,12 @@ internal static class FederationSmoke
             try { FederationTransfer.Previous(changedCad); }
             catch (InvalidOperationException ex) { wrongCad = ex.Message.Contains("CAD policy changed"); }
             Check(wrongCad, "changed CAD policy requires new preview before export");
+            var changedSetup = Package(root, "ifc-setup", arch, structure);
+            changedSetup.HostIfcSetupFingerprint = "different-options";
+            bool wrongSetup = false;
+            try { FederationTransfer.Previous(changedSetup); }
+            catch (InvalidOperationException ex) { wrongSetup = ex.Message.Contains("IFC setup"); }
+            Check(wrongSetup, "changed native setup fingerprint requires new preview before export");
             Environment.SetEnvironmentVariable("BCFIER_FAKE_MODE", "federation-bad-align");
             var third = Package(root, "third", arch, structure);
             bool rejected = false;
@@ -81,7 +87,7 @@ internal static class FederationSmoke
         string folder = Path.Combine(root, run); Directory.CreateDirectory(folder);
         string host = Path.Combine(folder, "host-" + run + ".ifc"); WriteIfc(host, 1);
         return new CoordinationPackage {
-            Schema = "test/2", HostIdentity = "host-project", HostDocumentPath = Path.Combine(root, "test.rvt"),
+            Schema = "test/2", HostIfcSetupKey = "native:Test", HostIfcSetupFingerprint = "original-options", HostIdentity = "host-project", HostDocumentPath = Path.Combine(root, "test.rvt"),
             DirectoryPath = folder, HostIfcPath = host, HostControls = Controls(1, p => p),
             Links = new List<LinkRecord> {
                 Link(arch, 5, p => new[] { -p[1] + 20, p[0] + 4, p[2] + 1 }),

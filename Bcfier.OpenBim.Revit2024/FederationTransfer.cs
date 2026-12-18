@@ -35,8 +35,9 @@ namespace Bcfier.OpenBim.Revit2024
                 throw new InvalidOperationException("Previous federation identity/profile does not match the current project or connector version. Send preview first.");
             if (checkScope && (!string.Equals(previous.ExportScope, package.ExportScope, StringComparison.Ordinal) ||
                 previous.ExportViewUniqueId != package.ExportViewUniqueId ||
-                previous.HostActiveViewPhaseId != package.HostActiveViewPhaseId || previous.ExcludeCad != package.ExcludeCad))
-                throw new InvalidOperationException("Host export scope/view/phase or CAD policy changed. Send a new full preview.");
+                previous.HostActiveViewPhaseId != package.HostActiveViewPhaseId || previous.ExcludeCad != package.ExcludeCad ||
+                previous.HostIfcSetupKey != package.HostIfcSetupKey || previous.HostIfcSetupFingerprint != package.HostIfcSetupFingerprint))
+                throw new InvalidOperationException("Host IFC setup, export scope/view/phase or CAD policy changed. Send a new full preview.");
             var a = Active(previous).Select(x => x.InstanceUniqueId).OrderBy(x => x).ToArray();
             var b = package.Links.Where(x => x.Loaded && !x.Nested &&
                 (x.Kind == "ifc" || (allowPlannedNative && x.Kind == "native-rvt-export"))).Select(x => x.InstanceUniqueId).OrderBy(x => x).ToArray();

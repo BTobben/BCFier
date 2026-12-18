@@ -24,6 +24,7 @@ internal static class Program
             PreflightPerformanceTests.Run();
             DiagnosticTests.Run();
             ExportPolicyTests.Run();
+            IfcSetupPolicyTests.Run();
             FederationSmoke.Run(args[0]);
             Console.WriteLine("All protocol and logic smoke tests passed.");
             return 0;

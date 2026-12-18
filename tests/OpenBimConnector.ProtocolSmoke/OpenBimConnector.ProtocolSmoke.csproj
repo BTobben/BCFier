@@ -18,6 +18,7 @@
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\DiagnosticPlan.cs" Link="DiagnosticPlan.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\HostIfcReuse.cs" Link="HostIfcReuse.cs" />
     <Compile Include="..\..\Bcfier.OpenBim.Revit2024\ExportPolicy.cs" Link="ExportPolicy.cs" />
+    <Compile Include="..\..\Bcfier.OpenBim.Revit2024\IfcSetupPolicy.cs" Link="IfcSetupPolicy.cs" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Xml.Linq" />

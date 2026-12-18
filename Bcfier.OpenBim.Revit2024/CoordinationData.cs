@@ -76,6 +76,10 @@ namespace Bcfier.OpenBim.Revit2024
         public double[] HostSharedOriginMm { get; set; }
         public double HostProjectPositionAngleRadians { get; set; }
         public string HostActiveViewPhaseId { get; set; }
+        public string HostIfcSetupKey { get; set; }
+        public string HostIfcSetupName { get; set; }
+        public string HostIfcSetupFingerprint { get; set; }
+        public string HostIfcSetupDescription { get; set; }
         public List<LinkRecord> Links { get; set; }
         public string ExportScope { get; set; }
         public bool ExcludeCad { get; set; } = true;
@@ -145,7 +149,7 @@ namespace Bcfier.OpenBim.Revit2024
         {
             return "Host: " + HostTitle + "\nExport scope: " + ExportScope +
                 (ExportViewName == null ? "" : " — " + ExportViewName) +
-                "\nHost model candidates: " + HostCandidateCount +
+                "\nIFC setup: " + (HostIfcSetupName ?? "(not selected)") + "\nCoordinate basis: " + HostCoordinateBase + "\nHost model candidates: " + HostCandidateCount +
                 "\nProject-level CAD: " + (ExcludeCad ? "Exclude" : "Allow") + " (" + HostCadLinkCount + " links / " + HostCadImportCount + " imports in scope); 2D annotations disabled" +
                 "\nLoaded links with resolved IFC sources: "
                 + Links.Count(l => l.Loaded && !l.Nested && l.Kind == "ifc")

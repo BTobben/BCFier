@@ -30,10 +30,11 @@ namespace Bcfier.OpenBim.Revit2024
                 long[] ids;
                 View3D basis;
                 bool selectOnly, excludeCad;
+                PreparedIfcSetup setup;
                 using (var form = new DiagnosticForm(doc, inventory, ui.Selection.GetElementIds().Select(id => id.Value), folder))
                 {
                     if (form.ShowDialog() != DialogResult.OK) return Result.Cancelled;
-                    ids = form.IncludedIds; basis = form.SelectedView; selectOnly = form.SelectOnly; excludeCad = form.ExcludeCad;
+                    ids = form.IncludedIds; basis = form.SelectedView; selectOnly = form.SelectOnly; excludeCad = form.ExcludeCad; setup = form.ExportSetup;
                 }
                 if (selectOnly)
                 {
@@ -41,7 +42,7 @@ namespace Bcfier.OpenBim.Revit2024
                     TaskDialog.Show("Open BIM Suite", ids.Length + " candidate elements selected in Revit.\nInventory: " + folder);
                     return Result.Succeeded;
                 }
-                string identityResult = DiagnosticExport.Run(doc, inventory, ids, basis, excludeCad, folder);
+                string identityResult = DiagnosticExport.Run(doc, inventory, ids, basis, excludeCad, setup, folder);
                 TaskDialog.Show("Open BIM Suite — diagnostics", "Diagnostic export returned successfully. No models sent.\n" +
                     "This IFC is deliberately filtered. " + identityResult + "\nInspect the ID and result logs before interpreting the result.\n\n" + folder);
                 return Result.Succeeded;
@@ -77,7 +78,7 @@ namespace Bcfier.OpenBim.Revit2024
             }).OrderBy(e => e.Id).ToArray();
         }
 
-        internal static string Run(Document doc, DiagnosticElement[] inventory, long[] included, View3D basis, bool excludeCad, string folder)
+        internal static string Run(Document doc, DiagnosticElement[] inventory, long[] included, View3D basis, bool excludeCad, PreparedIfcSetup setup, string folder)
         {
             var option = ExportPolicy.IdOption(included);
             var include = new HashSet<long>(included);
@@ -98,11 +99,15 @@ namespace Bcfier.OpenBim.Revit2024
                 .Where(a => a.GetName().Name.IndexOf("IFC", StringComparison.OrdinalIgnoreCase) >= 0).Select(a => a.FullName)));
             try
             {
-                var phaseId = basis == null ? doc.Phases.Cast<Phase>().LastOrDefault()?.Id : basis.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId();
-                note("Starting IFC4 Reference View export; phase ID: " + phaseId?.Value);
+                if (setup == null) throw new InvalidOperationException("No IFC export setup selected.");
+                var prepared = setup.Setup.Prepare(doc, basis);
+                if (prepared.Fingerprint != setup.Fingerprint)
+                    throw new InvalidOperationException("IFC setup inputs changed after confirmation. No export started.");
+                prepared.Write(folder);
+                note("Starting IFC export using " + prepared.Setup.Name + "; phase ID: " + prepared.Phase + "; fingerprint: " + prepared.Fingerprint);
                 var filename = "diagnostic.ifc";
                 string target = Path.Combine(folder, filename);
-                using (var options = CoordinationPackage.HostOptions(basis, phaseId?.Value.ToString(CultureInfo.InvariantCulture), included))
+                using (var options = prepared.Options(doc, basis, included))
                 using (var tx = new Transaction(doc, "Diagnostic IFC export (direct IDs)"))
                 {
                     if (tx.Start() != TransactionStatus.Started) throw new InvalidOperationException("Cannot start IFC export transaction.");

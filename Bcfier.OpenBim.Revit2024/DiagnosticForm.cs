@@ -17,7 +17,9 @@ namespace Bcfier.OpenBim.Revit2024
         private readonly Dictionary<string, HashSet<long>> viewIds = new Dictionary<string, HashSet<long>>();
         internal bool ExcludeCad => cad.Checked;
         private readonly View3D[] views;
-        private readonly ComboBox scope = new ComboBox(), split = new ComboBox(), basis = new ComboBox();
+        private readonly ComboBox scope = new ComboBox(), split = new ComboBox(), basis = new ComboBox(), setupList = new ComboBox();
+        private string setupNotice;
+        internal PreparedIfcSetup ExportSetup { get; private set; }
         private readonly CheckedListBox groups = new CheckedListBox();
         private readonly TextBox ids = new TextBox(), exclude = new TextBox(), details = new TextBox(), search = new TextBox();
         private IGrouping<string, DiagnosticElement>[] grouped = new IGrouping<string, DiagnosticElement>[0];
@@ -31,11 +33,11 @@ namespace Bcfier.OpenBim.Revit2024
             document = doc;
             Text = "Open BIM Suite — export diagnostics";
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(960, 760); MinimumSize = new Size(820, 650);
+            Size = new Size(1020, 800); MinimumSize = new Size(860, 680);
             Font = SystemFonts.MessageBoxFont; ShowInTaskbar = false;
-            var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 2, RowCount = 11 };
+            var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 2, RowCount = 12 };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (int i in new[] { 48, 30, 30, 30, 30, 45, 45, 30 }) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, i));
+            foreach (int i in new[] { 48, 30, 30, 30, 30, 30, 45, 45, 30 }) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, i));
             grid.RowStyles.Add(new RowStyle(SizeType.Percent, 55)); grid.RowStyles.Add(new RowStyle(SizeType.Percent, 45)); grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
             Controls.Add(grid);
             var header = new Label { Dock = DockStyle.Fill, Text = inventory.Length + " host model-element candidates. No link scan or IFC export yet.\r\nDirect IFC Element IDs; optional 3D view scope. Dependencies may still be exported." };
@@ -51,15 +53,21 @@ namespace Bcfier.OpenBim.Revit2024
             basis.SelectedIndex = Math.Max(0, preferred);
             cad.Text = "Exclude project-level CAD links and imports; embedded family CAD is not filtered.";
             cad.Checked = preference?.ExcludeCad ?? true;
-            Add(grid, "Base view", basis, 1); Add(grid, "Include", scope, 2); Add(grid, "Split", split, 3);
-            Add(grid, "CAD policy", cad, 4);
+            var setups = IfcSetup.Read(doc, out setupNotice);
+            setupList.DropDownStyle = ComboBoxStyle.DropDownList;
+            setupList.Items.Add("Choose the IFC export setup (same as File > Export > IFC)");
+            setupList.Items.AddRange(setups.Cast<object>().ToArray());
+            setupList.SelectedIndex = IfcSetupPolicy.SelectionIndex(preference?.IfcSetupKey, setups.Select(x => x.Key)) + 1;
+            Add(grid, "Base view", basis, 1); Add(grid, "IFC export setup", setupList, 2);
+            Add(grid, "Include", scope, 3); Add(grid, "Split", split, 4);
+            Add(grid, "CAD policy", cad, 5);
             ids.Multiline = exclude.Multiline = true; ids.ScrollBars = exclude.ScrollBars = ScrollBars.Vertical;
             ids.Text = string.Join(", ", selection.Where(id => inventory.Any(e => e.Id == id)).Distinct());
-            Add(grid, "Include IDs (ID mode)", ids, 5); Add(grid, "Exclude IDs (always)", exclude, 6);
-            Add(grid, "Find groups", search, 7);
-            groups.CheckOnClick = true; groups.IntegralHeight = false; Add(grid, "Check groups to include", groups, 8);
+            Add(grid, "Include IDs (ID mode)", ids, 6); Add(grid, "Exclude IDs (always)", exclude, 7);
+            Add(grid, "Find groups", search, 8);
+            groups.CheckOnClick = true; groups.IntegralHeight = false; Add(grid, "Check groups to include", groups, 9);
             details.Multiline = true; details.ReadOnly = true; details.ScrollBars = ScrollBars.Both; details.WordWrap = false;
-            Add(grid, "Preview / ID details", details, 9);
+            Add(grid, "Preview / ID details", details, 10);
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
             var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
             var export = new Button { Text = "Export diagnostic IFC", AutoSize = true };
@@ -67,19 +75,24 @@ namespace Bcfier.OpenBim.Revit2024
             var inspect = new Button { Text = "Preview subset", AutoSize = true };
             var open = new Button { Text = "Open log folder", AutoSize = true };
             buttons.Controls.AddRange(new Control[] { cancel, export, select, inspect, open });
-            grid.Controls.Add(buttons, 0, 10); grid.SetColumnSpan(buttons, 2); CancelButton = cancel;
+            grid.Controls.Add(buttons, 0, 11); grid.SetColumnSpan(buttons, 2); CancelButton = cancel;
             scope.SelectedIndexChanged += (_, __) => RefreshGroups();
             basis.SelectedIndexChanged += (_, __) => RefreshScope();
             cad.CheckedChanged += (_, __) => RefreshScope();
             // Searching does not discard checked groups: search selects the first text match.
             search.TextChanged += (_, __) => { if (!string.IsNullOrWhiteSpace(search.Text)) { for (int i = 0; i < groups.Items.Count; i++) if (groups.Items[i].ToString().IndexOf(search.Text, StringComparison.CurrentCultureIgnoreCase) >= 0) { groups.SelectedIndex = i; break; } } };
+            setupList.SelectedIndexChanged += (_, __) => {
+                var setup = setupList.SelectedItem as IfcSetup;
+                try { details.Text = setup == null ? setupNotice : setup.Prepare(document, SelectedView).Description; }
+                catch (Exception ex) { details.Text = ex.GetBaseException().Message; }
+            };
             inspect.Click += (_, __) => Preview();
             export.Click += (_, __) => Accept(false);
             select.Click += (_, __) => Accept(true);
             open.Click += (_, __) => { try { System.Diagnostics.Process.Start("explorer.exe", "\"" + folder + "\""); } catch (Exception ex) { MessageBox.Show(this, ex.Message); } };
             RefreshScope();
             scope.SelectedIndex = 1;
-            details.Text = "Enter Element IDs separated by spaces, commas or semicolons (64-bit IDs).\r\n" +
+            details.Text = setupNotice + "\r\nEnter Element IDs separated by spaces, commas or semicolons (64-bit IDs).\r\n" +
                 "Preview lists up to 100 requested candidates and details for explicit IDs.\r\nFull inventory: " + folder;
         }
         private static void Add(TableLayoutPanel grid, string label, Control field, int row)
@@ -147,9 +160,16 @@ namespace Bcfier.OpenBim.Revit2024
             try
             {
                 var selected = Plan();
-                if (!selectOnly && MessageBox.Show(this, "Export " + selected.Length + " requested host candidates using " + ExportPolicy.IdOption(selected).Key + "? Revit can become unresponsive during IFC export. " +
-                    "Save outstanding work first. This operation does not send anything to Open BIM Suite.", Text,
-                    MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+                if (!selectOnly)
+                {
+                    var setup = setupList.SelectedItem as IfcSetup;
+                    if (setup == null) throw new InvalidOperationException(setupNotice + " Choose an IFC export setup first.");
+                    var prepared = setup.Prepare(document, SelectedView);
+                    if (MessageBox.Show(this, "Export " + selected.Length + " requested host candidates using " + ExportPolicy.IdOption(selected).Key +
+                        "?\r\n" + prepared.Description + "\r\n\r\nRevit can become unresponsive during IFC export. Save outstanding work first. Nothing will be sent to Suite.", Text,
+                        MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+                    ExportSetup = prepared;
+                }
                 IncludedIds = selected; SelectOnly = selectOnly; DialogResult = DialogResult.OK; Close();
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }

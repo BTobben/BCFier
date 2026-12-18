@@ -21,7 +21,7 @@ internal static class ExportPolicyTests
             new DiagnosticElement { Category = "Pipes" }, new DiagnosticElement { Category = "Ducts" } }, e => e.Category);
         Check(counts.Length == 2 && counts[0].Name == "Ducts" && counts[0].Count == 2 && counts[1].Count == 1, "candidate grouping counts");
         var validViews = new[] { "view1", "view2" };
-        var saved = new ExportPreference { Scope = "Coordination view", ViewUniqueId = "view2", ExcludeCad = false };
+        var saved = new ExportPreference { Scope = "Coordination view", ViewUniqueId = "view2", ExcludeCad = false, IfcSetupKey = "native:DKC" };
         Check(ExportPolicy.ScopeIndex(null, null, validViews) == -1, "sheet/no valid view never defaults to full model");
         Check(ExportPolicy.ScopeIndex(null, "view1", validViews) == 1, "eligible active view selected");
         Check(ExportPolicy.ScopeIndex(saved, "view1", validViews) == 2, "remembered view preferred over active view");
@@ -34,7 +34,7 @@ internal static class ExportPolicyTests
             Check(new ExportPreference().ExcludeCad, "CAD exclusions default on");
             Check(ExportPolicy.SavePreference(root, "project", @"C:\Model.rvt", saved), "saved project settings written");
             var read = ExportPolicy.ReadPreference(root, "project", @"C:\Model.rvt");
-            Check(read.ViewUniqueId == "view2" && !read.ExcludeCad, "view and CAD policy round trip");
+            Check(read.ViewUniqueId == "view2" && !read.ExcludeCad && read.IfcSetupKey == "native:DKC", "view and CAD policy round trip");
             Check(ExportPolicy.ReadPreference(root, "other", @"C:\Model.rvt") == null &&
                 ExportPolicy.ReadPreference(root, "project", @"C:\Other.rvt") == null, "project/path preferences isolated");
             ExportPolicy.SavePreference(root, "project", @"C:\Model.rvt", new ExportPreference { Scope = "Full model", ExcludeCad = true });

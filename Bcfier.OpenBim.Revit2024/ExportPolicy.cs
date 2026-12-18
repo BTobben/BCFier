@@ -12,6 +12,7 @@ namespace Bcfier.OpenBim.Revit2024
         public string Scope { get; set; }
         public string ViewUniqueId { get; set; }
         public bool ExcludeCad { get; set; } = true;
+        public string IfcSetupKey { get; set; }
     }
 
     public sealed class CandidateCount

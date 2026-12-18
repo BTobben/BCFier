@@ -18,13 +18,13 @@ namespace Bcfier.OpenBim.Revit2024
             var preflightTimer = System.Diagnostics.Stopwatch.StartNew();
             var package = new CoordinationPackage
             {
-                Schema = "bcfier.openbim.coordination-preview/4",
+                Schema = "bcfier.openbim.coordination-preview/5",
                 CreatedUtc = DateTime.UtcNow.ToString("o"),
                 RevitVersion = doc.Application.VersionNumber,
                 HostTitle = doc.Title,
                 HostIdentity = doc.ProjectInformation.UniqueId,
                 HostDocumentPath = doc.PathName,
-                HostCoordinateBase = "Shared",
+                HostCoordinateBase = "Not selected",
                 ExportScope = "Not selected",
                 ExportStatus = "Preflight started; no export",
                 IfcAssemblies = LoadedIfcAssemblies(),
@@ -99,9 +99,45 @@ namespace Bcfier.OpenBim.Revit2024
             WriteManifest();
         }
 
+        private IfcSetup hostSetup;
+
+        internal void SetExportSetup(IfcSetup setup, PreparedIfcSetup prepared)
+        {
+            if (setup == null || prepared == null || prepared.Setup != setup)
+                throw new InvalidOperationException("Choose a valid IFC export setup.");
+            hostSetup = setup;
+            HostIfcSetupKey = setup.Key;
+            HostIfcSetupName = setup.Name;
+            HostIfcSetupFingerprint = prepared.Fingerprint;
+            HostIfcSetupDescription = prepared.Description;
+            HostActiveViewPhaseId = prepared.Phase;
+            HostCoordinateBase = prepared.CoordinateBase;
+            prepared.Write(DirectoryPath);
+            WriteManifest();
+        }
+
+        internal void ClearExportSetup()
+        {
+            hostSetup = null;
+            HostIfcSetupKey = HostIfcSetupName = HostIfcSetupFingerprint = HostIfcSetupDescription = null;
+            HostCoordinateBase = "Not selected";
+            foreach (var name in new[] { "ifc-setup.txt", "ifc-setup-original.json", "ifc-setup-effective.json" })
+            {
+                var file = Path.Combine(DirectoryPath, name);
+                if (File.Exists(file)) File.Delete(file);
+            }
+            WriteManifest();
+        }
+
         internal void ExportHost(Document doc, View3D view, bool requireControls = false, bool allowReuse = false)
         {
+            if (hostSetup == null) throw new InvalidOperationException("No IFC export setup selected.");
+            var prepared = hostSetup.Prepare(doc, view);
+            if (HostIfcSetupFingerprint != prepared.Fingerprint)
+                throw new InvalidOperationException("IFC setup, phase or external mapping file changed since preflight. Run preflight again.");
             SetScope(doc, view);
+            SetExportSetup(hostSetup, prepared);
+            allowReuse = allowReuse && hostSetup.IsLegacy;
             var name = "host-" + Guid.NewGuid().ToString("N") + ".ifc";
             var target = Path.Combine(DirectoryPath, name);
             var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -133,13 +169,13 @@ namespace Bcfier.OpenBim.Revit2024
                     return;
                 }
                 if (view == null) HostExportCache.Clear();
-                HostExportCacheStatus = view != null ? "Filtered host exports are never cached" :
+                HostExportCacheStatus = !hostSetup.IsLegacy ? "Native IFC setup exports are not cached" : view != null ? "Filtered host exports are never cached" :
                     key == null ? "Unknown/modified host or linked document state; fresh export" :
                     allowReuse ? "No verified matching cache; fresh export" : "Fresh export requested";
                 ExportStatus = "Host IFC export started: " + target;
                 IfcAssemblies = LoadedIfcAssemblies();
                 WriteManifest();
-                using (var options = HostOptions(view, HostActiveViewPhaseId, candidates.ExplicitIds))
+                using (var options = prepared.Options(doc, view, candidates.ExplicitIds))
                 {
                     using (var transaction = new Transaction(doc, "Open BIM Suite - temporary IFC export"))
                     {
@@ -181,7 +217,7 @@ namespace Bcfier.OpenBim.Revit2024
             }
         }
 
-        internal static IFCExportOptions HostOptions(View3D view, string phase, long[] directIds = null)
+        internal static IFCExportOptions LegacyHostOptions(View3D view, string phase, long[] directIds = null)
         {
             var options = new IFCExportOptions();
             options.FileVersion = IFCVersion.IFC4RV;

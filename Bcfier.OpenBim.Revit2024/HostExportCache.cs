@@ -35,7 +35,7 @@ namespace Bcfier.OpenBim.Revit2024
 
         internal static string Fingerprint(Document doc, CoordinationPackage package, View3D view)
         {
-            if (view != null) return null; // visibility and detail changes are intentionally never cached
+            if (view != null || package.HostIfcSetupKey != IfcSetupPolicy.LegacyKey) return null; // visibility and detail changes are intentionally never cached
             try
             {
                 var state = State(doc);
@@ -51,7 +51,7 @@ namespace Bcfier.OpenBim.Revit2024
                 if (linkStates.Any(s => s == null)) return null;
                 var exporter = AppDomain.CurrentDomain.GetAssemblies().Where(a => a.GetName().Name.IndexOf("IFC", StringComparison.OrdinalIgnoreCase) >= 0)
                     .Select(a => a.FullName + ":" + a.ManifestModule.ModuleVersionId).OrderBy(n => n).ToArray();
-                return NativeIfcCache.Key("host-ifc4rv-shared-no-links-2d-off-v2", package.ExcludeCad.ToString(), state, package.HostActiveViewPhaseId,
+                return NativeIfcCache.Key("host-ifc4rv-shared-no-links-2d-off-v3", package.HostIfcSetupFingerprint, package.ExcludeCad.ToString(), state, package.HostActiveViewPhaseId,
                     doc.Application.VersionBuild, string.Join("|", exporter), string.Join("|", linkStates),
                     Json.Create().Serialize(package.HostSharedOriginMm), package.HostProjectPositionAngleRadians.ToString("R", CultureInfo.InvariantCulture));
             }
